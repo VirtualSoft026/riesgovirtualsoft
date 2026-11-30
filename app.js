@@ -1361,7 +1361,8 @@ const privateGitHubDocs = {
   "Proceso de Eliminación de Cuentas - Implementaciones.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCze6QyWcLeQbn1MW1j3x5JAUHJR7xeCOeTN_yzRmlpIUM?e=Bj0q6J",
   "VALIDACIÓN DE ABUSO DE BONOS EN CAMPAÑAS DE CRM.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBXyVYcZWtpQ629oDe6j-BiASex_YNScrA6kyA_F0Xx5ps?e=gV7kcP",
   "Guia Diligenciamiento Abuso de Bono.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCH5HmYKD-sRpy_4U-PjLdBAd6rDqaUfNmnohZYlacftek?e=7iXaTA",
-  "Guia de uso gestor destagueo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBCLy9zQlWARraIAbh3uGB4AesP7z9ic__ngJl1kWkbE4o?e=PFdrAN"
+  "Guia de uso gestor destagueo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBCLy9zQlWARraIAbh3uGB4AesP7z9ic__ngJl1kWkbE4o?e=PFdrAN",
+  "Guia de abuso de bonos correo resumen.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAifjqDLTekRZlxB5ks2CX9Ady8it0uI3RYX7QCLlqX3rM?e=Juf26F"
 };
 
 const documentUrls = {
