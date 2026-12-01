@@ -95,7 +95,7 @@
       ],
       "$session_id": {
         ".read": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor' || auth.uid === $session_id)",
-        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || auth.uid === $session_id || (root.child('users').child(auth.uid).child('role').val() === 'Supervisor' && !newData.exists()))"
+        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || (auth.uid === $session_id && !(newData.hasChild('loginLogId') && newData.child('loginLogId').val() === root.child('forced_closures').child($session_id).child('loginLogId').val())) || (root.child('users').child(auth.uid).child('role').val() === 'Supervisor' && !newData.exists()))"
       }
     },
     "login_logs": {
@@ -123,7 +123,7 @@
       "$uid": {
         ".read": "auth != null && (auth.uid === $uid || (root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')))",
         ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor') && newData.child('by').val() === auth.uid",
-        ".validate": "newData.hasChildren(['loginLogId', 'by', 'at']) && newData.child('loginLogId').isString() && newData.child('by').isString() && newData.child('at').isNumber()"
+        ".validate": "newData.hasChildren(['loginLogId', 'by', 'at']) && newData.child('loginLogId').isString() && newData.child('by').isString() && newData.child('at').isNumber() && newData.child('loginLogId').val().matches(/^-[A-Za-z0-9_-]{19}$/)"
       }
     },
     "logs": {

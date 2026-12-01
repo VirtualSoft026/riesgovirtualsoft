@@ -777,6 +777,7 @@ try {
                 if (forzado) cerrarSesionPorSupervisor();
                 else registrarLogSesion();
             });
+            escucharCierreForzoso();
         } else if (currentUser.loginLogId) {
             registrarLogSesion();
         }
@@ -2531,6 +2532,16 @@ async function migrateLocalTasksToActiveSession(uid, mergedCache, remoteCache) {
     return { migrated, failed, skipped };
 }
 
+// [CIERRE-FORZOSO] Escucha en tiempo real la bandera de cierre de ESTA sesion (mismo loginLogId).
+// Si el supervisor la cierra, la pagina se corta al instante. Tambien cubre el caso de reabrir la pagina.
+function escucharCierreForzoso() {
+    if (!currentUser || currentUser.role !== 'Gestor' || !currentUser.uid || !currentUser.loginLogId) return;
+    if (typeof database === 'undefined') return;
+    database.ref(`forced_closures/${currentUser.uid}/loginLogId`).on('value', (snap) => {
+        if (snap.val() === currentUser.loginLogId) cerrarSesionPorSupervisor();
+    }, (err) => console.warn('Escucha de cierre forzoso no disponible:', err && err.message));
+}
+
 // [CIERRE-FORZOSO] Lee la bandera forced_closures/<uid> y dice si corresponde a ESTA sesion
 // (mismo loginLogId). Si la lectura tarda mas de 4 s o falla, responde false: la sesion sigue igual que antes.
 function sesionFueCerradaForzosamente(uid, loginLogId) {
@@ -2547,6 +2558,8 @@ function sesionFueCerradaForzosamente(uid, loginLogId) {
 function cerrarSesionPorSupervisor() {
     if (window.sesionCerradaForzosamente) return;
     window.sesionCerradaForzosamente = true;
+    // [CIERRE-FORZOSO] Desconecta la base de datos: ningun latido pendiente puede volver a escribir la tarjeta.
+    try { database.goOffline(); } catch (e) {}
     const uid = currentUser && currentUser.uid;
     try { if (window.pingWorker) window.pingWorker.terminate(); } catch (e) {}
     try { localStorage.removeItem('riskOps_currentUser'); } catch (e) {}

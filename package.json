@@ -1,0 +1,16 @@
+{
+  "name": "risk-cierre-forzoso",
+  "version": "1.0.0",
+  "description": "Aplicación interna para la gestión operativa de turnos, permisos y control de riesgo del equipo de operaciones. Es una aplicación web (frontend estático + Firebase como backend) publicada en producción para uso diario de Gestores, Supervisores y Administradores.",
+  "main": "app.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs"
+}
