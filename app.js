@@ -1693,6 +1693,96 @@ async function loadExcelTasks() {
     }
 }
 
+// ===== Selector de semanas (Horario y Teletrabajo) =====
+// Muestra solo las ultimas SEMANAS_VISIBLES semanas hasta la semana actual y un calendario
+// para elegir cualquier semana del historial del archivo.
+const SEMANAS_VISIBLES = 10;
+const MESES_SEMANA = { enero: 0, febrero: 1, marzo: 2, abril: 3, mayo: 4, junio: 5, julio: 6, agosto: 7, septiembre: 8, setiembre: 8, octubre: 9, noviembre: 10, diciembre: 11 };
+
+// Convierte textos como "Semana del 16 al 20 Febrero" o "Semana del 27 Abril al 1 Mayo" en un rango de fechas.
+function rangoSemanaDesdeTexto(texto, anio) {
+    const limpio = String(texto || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const m = limpio.match(/(\d{1,2})\s*(?:de\s+)?([a-z]+)?\s+al\s+(\d{1,2})\s*(?:de\s+)?([a-z]+)?/);
+    if (!m) return null;
+    const mesFin = MESES_SEMANA[m[4]];
+    const mesInicio = m[2] !== undefined ? MESES_SEMANA[m[2]] : mesFin;
+    if (mesFin === undefined || mesInicio === undefined) return null;
+    const anioInicio = mesInicio > mesFin ? anio - 1 : anio;
+    return {
+        inicio: new Date(anioInicio, mesInicio, parseInt(m[1], 10)),
+        fin: new Date(anio, mesFin, parseInt(m[3], 10))
+    };
+}
+
+// Rango de fechas de un bloque de Horario, tomado de su fila de fechas (serial de Excel o texto ISO).
+function rangoBloqueHorario(filaFechas) {
+    const fechas = [];
+    for (let c = 1; c < filaFechas.length; c++) {
+        const v = filaFechas[c];
+        let f = null;
+        if (typeof v === 'number' && !isNaN(v)) {
+            const u = excelToJSDate(v);
+            if (u) f = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate());
+        } else if (typeof v === 'string' && /^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}/.test(v.trim())) {
+            const p = v.trim().split(/[-\/T ]/).map(Number);
+            f = new Date(p[0], p[1] - 1, p[2]);
+        }
+        if (f) fechas.push(f);
+    }
+    if (!fechas.length) return null;
+    return { inicio: new Date(Math.min(...fechas)), fin: new Date(Math.max(...fechas)) };
+}
+
+// Semana actual: la que contiene hoy; si no hay ninguna, la ultima que ya empezo.
+function indiceSemanaActual(rangos, hoy) {
+    let idx = -1;
+    for (let i = 0; i < rangos.length; i++) {
+        const r = rangos[i];
+        if (!r) continue;
+        if (hoy >= r.inicio && hoy <= r.fin) return i;
+        if (r.inicio <= hoy) idx = i;
+    }
+    return idx >= 0 ? idx : Math.max(0, rangos.length - 1);
+}
+
+// Indices visibles: las ultimas SEMANAS_VISIBLES hasta la referencia, mas la semana elegida con el calendario si esta fuera.
+function indicesVisibles(referencia, extra) {
+    const inicio = Math.max(0, referencia - (SEMANAS_VISIBLES - 1));
+    const lista = [];
+    for (let i = inicio; i <= referencia; i++) lista.push(i);
+    if (extra !== null && extra !== undefined && extra >= 0 && !lista.includes(extra)) {
+        lista.push(extra);
+        lista.sort((a, b) => a - b);
+    }
+    return lista;
+}
+
+function llenarSelectorSemanas(select, etiquetas, indices, activo) {
+    select.innerHTML = '';
+    indices.forEach((i) => {
+        const op = document.createElement('option');
+        op.value = String(i);
+        op.textContent = etiquetas[i];
+        select.appendChild(op);
+    });
+    select.value = String(activo);
+}
+
+// Indice de la semana que contiene la fecha elegida en el calendario (formato YYYY-MM-DD), o -1.
+function indiceSemanaPorFecha(rangos, valorFecha) {
+    if (!valorFecha) return -1;
+    const p = valorFecha.split('-').map(Number);
+    if (p.length !== 3 || p.some(isNaN)) return -1;
+    const f = new Date(p[0], p[1] - 1, p[2]);
+    return rangos.findIndex((r) => r && f >= r.inicio && f <= r.fin);
+}
+
+function aIsoLocal(d) {
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
 // Initializar parseo del Horario Personal
 async function loadSchedule() {
     try {
@@ -1765,37 +1855,16 @@ async function loadSchedule() {
             
             const weekSelector = document.getElementById('weekSelector');
             
-            // Encontrar el bloque correspondiente a hoy
-            let defaultBlockRow = null;
-            const today = new Date();
-            for (let block of allScheduleBlocks) {
-                const dateRow = rows[block.startRow];
-                for (let c = 1; c < dateRow.length; c++) {
-                    const serial = dateRow[c];
-                    if (serial) {
-                        let cellDate = null;
-                        if (!isNaN(serial)) {
-                            cellDate = excelToJSDate(serial);
-                        } else if (typeof serial === 'string' && (serial.includes('-') || serial.includes('/'))) {
-                            const parsed = new Date(serial);
-                            if (!isNaN(parsed.getTime())) {
-                                cellDate = parsed;
-                            }
-                        }
-                        
-                        if (cellDate && isSameDate(cellDate, today)) {
-                            defaultBlockRow = block.startRow;
-                            break;
-                        }
-                    }
-                }
-                if (defaultBlockRow !== null) break;
-            }
-            
-            if (defaultBlockRow === null) {
-                defaultBlockRow = allScheduleBlocks[allScheduleBlocks.length - 1].startRow;
-            }
-            
+            // Rango de cada semana (para el calendario) y semana actual
+            const rangosHorario = allScheduleBlocks.map(b => rangoBloqueHorario(rows[b.startRow]));
+            const hoyHorario = new Date();
+            hoyHorario.setHours(0, 0, 0, 0);
+            const indiceReferenciaHorario = indiceSemanaActual(rangosHorario, hoyHorario);
+            let indiceActivoHorario = indiceReferenciaHorario;
+            let indiceExtraHorario = null;
+            const weekDatePicker = document.getElementById('weekDatePicker');
+            const etiquetasHorario = allScheduleBlocks.map(b => b.label);
+
             const scheduleGestorFilter = document.getElementById('scheduleGestorFilter');
             let selectedGestor = '';
 
@@ -1811,24 +1880,46 @@ async function loadSchedule() {
             const sortedGestores = Array.from(allGestoresSet).sort((a, b) => a.localeCompare(b));
 
             setupCustomMultiSelect('scheduleGestorMultiSelect', sortedGestores, (selectedList) => {
-                renderScheduleBlock(parseInt(weekSelector ? weekSelector.value : defaultBlockRow));
+                renderScheduleBlock(allScheduleBlocks[indiceActivoHorario].startRow);
             });
 
+            function refrescarSelectorHorario() {
+                if (!weekSelector) return;
+                const indices = indicesVisibles(indiceReferenciaHorario, indiceExtraHorario);
+                llenarSelectorSemanas(weekSelector, etiquetasHorario, indices, indiceActivoHorario);
+            }
+
+            function mostrarSemanaHorario(indice) {
+                if (indice < 0 || indice >= allScheduleBlocks.length) return;
+                indiceActivoHorario = indice;
+                const fueraDeVentana = indice > indiceReferenciaHorario || indice < Math.max(0, indiceReferenciaHorario - (SEMANAS_VISIBLES - 1));
+                indiceExtraHorario = fueraDeVentana ? indice : null;
+                refrescarSelectorHorario();
+                renderScheduleBlock(allScheduleBlocks[indice].startRow);
+            }
+
             if (weekSelector) {
-                weekSelector.innerHTML = '';
-                allScheduleBlocks.forEach(block => {
-                    weekSelector.innerHTML += `<option value="${escapeHTML(String(block.startRow))}">${escapeHTML(block.label)}</option>`;
-                });
-                
-                weekSelector.value = defaultBlockRow;
-                
-                weekSelector.addEventListener('change', (e) => {
-                    renderScheduleBlock(parseInt(e.target.value));
+                weekSelector.addEventListener('change', (e) => mostrarSemanaHorario(parseInt(e.target.value, 10)));
+            }
+            if (weekDatePicker) {
+                const validos = rangosHorario.filter(Boolean);
+                if (validos.length) {
+                    weekDatePicker.min = aIsoLocal(new Date(Math.min(...validos.map(r => r.inicio))));
+                    weekDatePicker.max = aIsoLocal(new Date(Math.max(...validos.map(r => r.fin))));
+                }
+                weekDatePicker.addEventListener('change', () => {
+                    const idx = indiceSemanaPorFecha(rangosHorario, weekDatePicker.value);
+                    if (idx < 0) {
+                        alert('No hay horario cargado para la semana de esa fecha.');
+                        return;
+                    }
+                    mostrarSemanaHorario(idx);
                 });
             }
-            
-            // Renderizar el bloque inicial
-            renderScheduleBlock(defaultBlockRow);
+
+            refrescarSelectorHorario();
+            // Renderizar la semana actual
+            mostrarSemanaHorario(indiceReferenciaHorario);
             
             function renderScheduleBlock(blockStartRow) {
                 const dateRow = rows[blockStartRow];
@@ -1974,26 +2065,57 @@ function loadTeletrabajo() {
             });
             const sortedTeleGestores = Array.from(allTeleGestores).sort((a,b) => a.localeCompare(b));
 
-            let defaultBlockIdx = allBlocks.length - 1;
+            // Rango de cada semana (el texto no trae año: se usa 2026) y semana actual
+            const rangosTele = allBlocks.map(b => rangoSemanaDesdeTexto(b.label, 2026));
+            const hoyTele = new Date();
+            hoyTele.setHours(0, 0, 0, 0);
+            const indiceReferenciaTele = indiceSemanaActual(rangosTele, hoyTele);
+            let indiceActivoTele = indiceReferenciaTele;
+            let indiceExtraTele = null;
+            const teleDatePicker = document.getElementById('teletrabajoDatePicker');
+            const etiquetasTele = allBlocks.map(b => b.label);
+
+            function refrescarSelectorTele() {
+                if (!weekSelector) return;
+                const indices = indicesVisibles(indiceReferenciaTele, indiceExtraTele);
+                llenarSelectorSemanas(weekSelector, etiquetasTele, indices, indiceActivoTele);
+            }
+
+            function mostrarSemanaTele(indice) {
+                if (indice < 0 || indice >= allBlocks.length) return;
+                indiceActivoTele = indice;
+                const fueraDeVentana = indice > indiceReferenciaTele || indice < Math.max(0, indiceReferenciaTele - (SEMANAS_VISIBLES - 1));
+                indiceExtraTele = fueraDeVentana ? indice : null;
+                refrescarSelectorTele();
+                renderTeletrabajoBlock(allBlocks[indice]);
+            }
 
             setupCustomMultiSelect('teletrabajoGestorMultiSelect', sortedTeleGestores, () => {
-                renderTeletrabajoBlock(allBlocks[weekSelector ? weekSelector.value : defaultBlockIdx]);
+                renderTeletrabajoBlock(allBlocks[indiceActivoTele]);
             });
 
-            if(weekSelector) {
-                weekSelector.innerHTML = '';
-                allBlocks.forEach((block, idx) => {
-                    weekSelector.innerHTML += `<option value="${escapeHTML(String(idx))}">${escapeHTML(block.label)}</option>`;
-                });
-                
-                weekSelector.value = defaultBlockIdx;
-                
-                weekSelector.addEventListener('change', (e) => {
-                    renderTeletrabajoBlock(allBlocks[e.target.value]);
-                });
-                
-                renderTeletrabajoBlock(allBlocks[defaultBlockIdx]);
+            if (weekSelector) {
+                weekSelector.addEventListener('change', (e) => mostrarSemanaTele(parseInt(e.target.value, 10)));
             }
+            if (teleDatePicker) {
+                const validos = rangosTele.filter(Boolean);
+                if (validos.length) {
+                    teleDatePicker.min = aIsoLocal(new Date(Math.min(...validos.map(r => r.inicio))));
+                    teleDatePicker.max = aIsoLocal(new Date(Math.max(...validos.map(r => r.fin))));
+                }
+                teleDatePicker.addEventListener('change', () => {
+                    const idx = indiceSemanaPorFecha(rangosTele, teleDatePicker.value);
+                    if (idx < 0) {
+                        alert('No hay teletrabajo cargado para la semana de esa fecha.');
+                        return;
+                    }
+                    mostrarSemanaTele(idx);
+                });
+            }
+
+            refrescarSelectorTele();
+            // Renderizar la semana actual
+            mostrarSemanaTele(indiceReferenciaTele);
             
             function renderTeletrabajoBlock(block) {
                 const selectedList = getSelectedMultiSelectValues('teletrabajoGestorMultiSelect');
