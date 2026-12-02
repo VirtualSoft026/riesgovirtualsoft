@@ -69,7 +69,8 @@ const inputs = [
     // Hash antes del fix de fechas de comunicados (fechaComunicado): 
     // 2f2df93c989b2ceac887e60991721a91e39340a6f5c85d16269ff37590c521ff
     // f138e10c4eb80cbadfffd46c454926929467549132ce186745da19bf483f863d 
-    sha: '547775e56a5ccb0888b0dd78bad39b86edeb711533032327980304d3c069bfff',
+    // 547775e56a5ccb0888b0dd78bad39b86edeb711533032327980304d3c069bfff
+    sha: '1339753c0ff2b2929a0229c3c21c6fbbdb0a8f6970a41083698bc760ed8b6a73',
     mustContain: [
       "uid: userUid",
       "uid: currentUser.uid || firebase.auth().currentUser.uid",
