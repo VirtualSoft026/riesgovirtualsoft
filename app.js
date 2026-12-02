@@ -5730,7 +5730,7 @@ function renderActiveSessionsDashboard() {
                     textStyle = "color: var(--danger); text-decoration: line-through;";
                 }
 
-                tasksHtml += `<div style="display: flex; align-items: center; gap: 5px; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: ${t.status==='Pendiente'?0.7:1};">${icon} <span title="${escapeHTML(t.name)}" style="${textStyle}">${escapeHTML(t.name)}</span></div>`;
+                tasksHtml += `<div style="display: flex; align-items: flex-start; gap: 5px; margin-bottom: 3px; opacity: ${t.status==='Pendiente'?0.7:1};"><span style="flex-shrink: 0; line-height: 1.4;">${icon}</span><span title="${escapeHTML(t.name)}" style="${textStyle} flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; word-break: break-word; line-height: 1.4;">${escapeHTML(t.name)}</span></div>`;
             });
             tasksHtml += '</div>';
         } else {
