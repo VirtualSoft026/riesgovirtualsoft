@@ -1746,15 +1746,20 @@ function indiceSemanaActual(rangos, hoy) {
     return idx >= 0 ? idx : Math.max(0, rangos.length - 1);
 }
 
-// Indices visibles: las ultimas SEMANAS_VISIBLES hasta la referencia, mas la semana elegida con el calendario si esta fuera.
-function indicesVisibles(referencia, extra) {
-    const inicio = Math.max(0, referencia - (SEMANAS_VISIBLES - 1));
-    const lista = [];
-    for (let i = inicio; i <= referencia; i++) lista.push(i);
-    if (extra !== null && extra !== undefined && extra >= 0 && !lista.includes(extra)) {
-        lista.push(extra);
-        lista.sort((a, b) => a - b);
+// Semana siguiente: primer bloque cuyo inicio es posterior a hoy; si no existe, usa la semana actual.
+function indiceSemanaSiguiente(rangos, hoy) {
+    for (let i = 0; i < rangos.length; i++) {
+        const r = rangos[i];
+        if (r && r.inicio > hoy) return i;
     }
+    return indiceSemanaActual(rangos, hoy);
+}
+
+// Indices visibles: las ultimas SEMANAS_VISIBLES semanas hasta la ACTIVA (la elegida queda al final).
+function indicesVisibles(activo) {
+    const inicio = Math.max(0, activo - (SEMANAS_VISIBLES - 1));
+    const lista = [];
+    for (let i = inicio; i <= activo; i++) lista.push(i);
     return lista;
 }
 
@@ -1860,9 +1865,8 @@ async function loadSchedule() {
             const rangosHorario = allScheduleBlocks.map(b => rangoBloqueHorario(rows[b.startRow]));
             const hoyHorario = new Date();
             hoyHorario.setHours(0, 0, 0, 0);
-            const indiceReferenciaHorario = indiceSemanaActual(rangosHorario, hoyHorario);
+            const indiceReferenciaHorario = indiceSemanaSiguiente(rangosHorario, hoyHorario);
             let indiceActivoHorario = indiceReferenciaHorario;
-            let indiceExtraHorario = null;
             const weekDatePicker = document.getElementById('weekDatePicker');
             const etiquetasHorario = allScheduleBlocks.map(b => b.label);
 
@@ -1886,15 +1890,13 @@ async function loadSchedule() {
 
             function refrescarSelectorHorario() {
                 if (!weekSelector) return;
-                const indices = indicesVisibles(indiceReferenciaHorario, indiceExtraHorario);
+                const indices = indicesVisibles(indiceActivoHorario);
                 llenarSelectorSemanas(weekSelector, etiquetasHorario, indices, indiceActivoHorario);
             }
 
             function mostrarSemanaHorario(indice) {
                 if (indice < 0 || indice >= allScheduleBlocks.length) return;
                 indiceActivoHorario = indice;
-                const fueraDeVentana = indice > indiceReferenciaHorario || indice < Math.max(0, indiceReferenciaHorario - (SEMANAS_VISIBLES - 1));
-                indiceExtraHorario = fueraDeVentana ? indice : null;
                 refrescarSelectorHorario();
                 renderScheduleBlock(allScheduleBlocks[indice].startRow);
             }
@@ -2070,23 +2072,20 @@ function loadTeletrabajo() {
             const rangosTele = allBlocks.map(b => rangoSemanaDesdeTexto(b.label, 2026));
             const hoyTele = new Date();
             hoyTele.setHours(0, 0, 0, 0);
-            const indiceReferenciaTele = indiceSemanaActual(rangosTele, hoyTele);
+            const indiceReferenciaTele = indiceSemanaSiguiente(rangosTele, hoyTele);
             let indiceActivoTele = indiceReferenciaTele;
-            let indiceExtraTele = null;
             const teleDatePicker = document.getElementById('teletrabajoDatePicker');
             const etiquetasTele = allBlocks.map(b => b.label);
 
             function refrescarSelectorTele() {
                 if (!weekSelector) return;
-                const indices = indicesVisibles(indiceReferenciaTele, indiceExtraTele);
+                const indices = indicesVisibles(indiceActivoTele);
                 llenarSelectorSemanas(weekSelector, etiquetasTele, indices, indiceActivoTele);
             }
 
             function mostrarSemanaTele(indice) {
                 if (indice < 0 || indice >= allBlocks.length) return;
                 indiceActivoTele = indice;
-                const fueraDeVentana = indice > indiceReferenciaTele || indice < Math.max(0, indiceReferenciaTele - (SEMANAS_VISIBLES - 1));
-                indiceExtraTele = fueraDeVentana ? indice : null;
                 refrescarSelectorTele();
                 renderTeletrabajoBlock(allBlocks[indice]);
             }
