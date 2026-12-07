@@ -1364,8 +1364,7 @@ const privateGitHubDocs = {
   "Guia Diligenciamiento Abuso de Bono.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCH5HmYKD-sRpy_4U-PjLdBAd6rDqaUfNmnohZYlacftek?e=7iXaTA",
   "Guia de uso gestor destagueo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBCLy9zQlWARraIAbh3uGB4AesP7z9ic__ngJl1kWkbE4o?e=PFdrAN",
   "Guia de abuso de bonos correo resumen.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAifjqDLTekRZlxB5ks2CX9Ady8it0uI3RYX7QCLlqX3rM?e=Juf26F",
-  "Guia rapida depositos seguros.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=0lI8CI"
-};
+  "Guia rapida depositos seguros.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=S5l5ke"
 
 const documentUrls = {
     "Revisión de Eventos Deportivos.mp4": "https://drive.google.com/file/d/1UqccsnUwTG6tgPcDYdUeLnf9XqvGzSoc/view?usp=sharing", 
