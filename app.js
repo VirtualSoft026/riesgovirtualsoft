@@ -1363,13 +1363,13 @@ const privateGitHubDocs = {
   "VALIDACIÓN DE ABUSO DE BONOS EN CAMPAÑAS DE CRM.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBXyVYcZWtpQ629oDe6j-BiASex_YNScrA6kyA_F0Xx5ps?e=gV7kcP",
   "Guia Diligenciamiento Abuso de Bono.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCH5HmYKD-sRpy_4U-PjLdBAd6rDqaUfNmnohZYlacftek?e=7iXaTA",
   "Guia de uso gestor destagueo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBCLy9zQlWARraIAbh3uGB4AesP7z9ic__ngJl1kWkbE4o?e=PFdrAN",
-  "Guia de abuso de bonos correo resumen.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAifjqDLTekRZlxB5ks2CX9Ady8it0uI3RYX7QCLlqX3rM?e=Juf26F",
-  "Guia rapida depositos seguros.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=4A7VDC"
+  "Guia de abuso de bonos correo resumen.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAifjqDLTekRZlxB5ks2CX9Ady8it0uI3RYX7QCLlqX3rM?e=Juf26F"
 }
 const documentUrls = {
     "Revisión de Eventos Deportivos.mp4": "https://drive.google.com/file/d/1UqccsnUwTG6tgPcDYdUeLnf9XqvGzSoc/view?usp=sharing", 
     "Revisión de Eventos.mp4": "https://drive.google.com/file/d/1SB9ePi1EOJU05hzOsxOyl7BeNvCN1hOh/view?usp=sharing",
-    "Validación SEON.mp4": "https://drive.google.com/file/d/1JFf5basGD0gmrAVIy5AlMK1DBHYgE6JC/view?usp=sharing"
+    "Validación SEON.mp4": "https://drive.google.com/file/d/1JFf5basGD0gmrAVIy5AlMK1DBHYgE6JC/view?usp=sharing",
+    "Guia rapida depositos seguros.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=4A7VDC"
 };
 
 function getDocUrl(fileName) {
