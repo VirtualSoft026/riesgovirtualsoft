@@ -1365,7 +1365,8 @@ const privateGitHubDocs = {
   "Guia de uso gestor destagueo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBCLy9zQlWARraIAbh3uGB4AesP7z9ic__ngJl1kWkbE4o?e=PFdrAN",
   "Guia de abuso de bonos correo resumen.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAifjqDLTekRZlxB5ks2CX9Ady8it0uI3RYX7QCLlqX3rM?e=Juf26F",
   "Guia Retiros Seguros Correo de Alertas.pdf":"https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCnTpRel11BT7xtoYuV_J8jARyllu9H0_TEXHJ_awnXKl4?e=W2gDNR",
-  "Guia Abuso de Bonos Correo Resumen 5.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQDn86SMRhD0TovgOaGJJBQQAUWAJUJA4kddoicwWNhTCGU?e=jLID5K"
+  "Guia Abuso de Bonos Correo Resumen 5.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQDn86SMRhD0TovgOaGJJBQQAUWAJUJA4kddoicwWNhTCGU?e=jLID5K",
+  "Guía - Correo de alertas de ajuste de saldo_1.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAdzsQ6YpLiT7USrKZK95e0ASOnDlW_3hBJETmN5p8CinQ?e=UtuvhI"
 }
 const documentUrls = {
     "Revisión de Eventos Deportivos.mp4": "https://drive.google.com/file/d/1UqccsnUwTG6tgPcDYdUeLnf9XqvGzSoc/view?usp=sharing", 
