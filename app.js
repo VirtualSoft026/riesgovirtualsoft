@@ -8784,7 +8784,7 @@ function updateActiveSupervisorBadge() {
                 if (isActive) {
                     if (!activeSups.includes(sup.name)) activeSups.push(sup.name);
                 }
-            } else if (shiftStr.toLowerCase().includes('turno')) {
+            } else if (shiftStr.toLowerCase().includes('turno') || shiftStr.trim().toLowerCase() === 'disponible') {
                 if (!activeSups.includes(sup.name)) activeSups.push(sup.name);
             }
         }
