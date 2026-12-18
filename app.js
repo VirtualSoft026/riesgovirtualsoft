@@ -1372,7 +1372,8 @@ const documentUrls = {
     "Revisión de Eventos Deportivos.mp4": "https://drive.google.com/file/d/1UqccsnUwTG6tgPcDYdUeLnf9XqvGzSoc/view?usp=sharing", 
     "Revisión de Eventos.mp4": "https://drive.google.com/file/d/1SB9ePi1EOJU05hzOsxOyl7BeNvCN1hOh/view?usp=sharing",
     "Validación SEON.mp4": "https://drive.google.com/file/d/1JFf5basGD0gmrAVIy5AlMK1DBHYgE6JC/view?usp=sharing",
-    "Guia Depositos Seguros Correo de Alertas.pdf":"https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=4A7VDC"
+    "Guia Depositos Seguros Correo de Alertas.pdf":"https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=4A7VDC",
+    "Socialización Abuso de Bonos.mp4":"https://virtualsoftserv.sharepoint.com/:v:/s/GestindeRiesgo/IQBZAOQJGWqcTKcP452ukMLZAS7S3XZj7xf1Wo3jzcSSDls?e=6duGI3"
 };
 
 function getDocUrl(fileName) {
@@ -6163,6 +6164,60 @@ function loadGestoresForKPIs() {
     }).catch(err => console.error("Error populating KPI gestores dropdown:", err));
 }
 
+let historialRetirosPromise = null;
+
+function cargarHistorialRetiros() {
+    if (!historialRetirosPromise) {
+        historialRetirosPromise = fetch('historial_retiros_resumen.json?v=' + Date.now(), { cache: 'no-store' })
+            .then(function (r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
+            .then(function (d) { window.historialRetirosData = d; return d; })
+            .catch(function (err) {
+                console.warn('Historial de retiros no disponible:', err);
+                window.historialRetirosData = null;
+                return null;
+            });
+    }
+    return historialRetirosPromise;
+}
+
+// Promedio de la penalidad de los turnos del periodo y gestores seleccionados (regla nueva).
+// Sin turnos con penalidad (gestor sin tarea o sin aprobaciones identificadas) devuelve penalidad null.
+function penalidadHistorialDesdeJson(selectedGestores, periodo, targetDates) {
+    const data = window.historialRetirosData;
+    if (!data || !Array.isArray(data.turnos) || !data.norma) return null;
+
+    const norm = function (s) {
+        return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    };
+    const coincide = function (gestorTurno, seleccion) {
+        const t = norm(gestorTurno);
+        const g = norm(seleccion);
+        if (!t || !g) return false;
+        if (g.includes(t)) return true;
+        const palabrasG = g.split(/\s+/);
+        return t.split(/\s+/).every(function (p) { return palabrasG.includes(p); });
+    };
+
+    const turnos = data.turnos.filter(function (t) {
+        if (periodo !== 'general' && !targetDates.includes(t.fecha)) return false;
+        if (selectedGestores.length && !selectedGestores.some(function (s) { return coincide(t.gestor, s); })) return false;
+        return true;
+    });
+    const medidos = turnos.filter(function (t) { return typeof t.penalidad_pct === 'number'; });
+    if (!medidos.length) return null;
+
+    const suma = function (campo) { return medidos.reduce(function (a, t) { return a + (t[campo] || 0); }, 0); };
+    return {
+        penalidad: suma('penalidad_pct') / medidos.length,
+        aprob6h: suma('aprobadas_6h') / medidos.length,
+        meta: data.norma.meta_6h,
+        medidos: medidos.length
+    };
+}
+
 async function calcularIndicadores() {
     const selectedGestores = getSelectedMultiSelectValues('operativoGestorMultiSelect');
     const fechaEl = document.getElementById('filtroFechaOperativo');
@@ -6594,6 +6649,9 @@ async function calcularIndicadores() {
     }
     
     let finalStats = { totalAprobados: 0, totalRechazados: 0, montoProcesado: 0, minutosDemoraTotales: 0, retirosConTiempo: 0 };
+    // Penalidad de retiros según la regla nueva (historial_retiros_resumen.json), por gestor y periodo.
+    await cargarHistorialRetiros();
+    let penalidadHistorial = null;
     
     if (window.controlOperativoRawData) {
         let targetDates = [];
@@ -6667,6 +6725,7 @@ async function calcularIndicadores() {
                 finalStats.retirosConTiempo += dayData.Retiros_Procesados || 0;
             }
         }
+        penalidadHistorial = penalidadHistorialDesdeJson(selectedGestores, periodo, targetDates);
     }
 
     if (cardPagados) {
@@ -6677,14 +6736,8 @@ async function calcularIndicadores() {
     }
     if (cardRechazados) cardRechazados.textContent = finalStats.totalRechazados;
     
-    if (finalStats.retirosConTiempo > 0) {
-        const avgDemoraMins = finalStats.minutosDemoraTotales / finalStats.retirosConTiempo;
-        
-        // Penalidad: si el promedio supera los 15 minutos, restar 1% por cada minuto extra (max 30% de penalidad)
-        if (avgDemoraMins > 15) {
-            penalidadRetiros = Math.floor(avgDemoraMins - 15);
-            if (penalidadRetiros > 30) penalidadRetiros = 30; // Cap
-        }
+    if (penalidadHistorial && penalidadHistorial.penalidad !== null) {
+        penalidadRetiros = penalidadHistorial.penalidad;
         
         if (cardRetiros) {
             if (typeof currentUser !== 'undefined' && currentUser && currentUser.role === 'Gestor') {
@@ -6693,8 +6746,8 @@ async function calcularIndicadores() {
                 cardRetiros.style.display = 'flex';
             }
         }
-        if (textPenalidad) textPenalidad.textContent = `-${penalidadRetiros}%`;
-        if (textDemora) textDemora.textContent = `Promedio: ${Math.round(avgDemoraMins)} min / ${finalStats.retirosConTiempo} retiros`;
+        if (textPenalidad) textPenalidad.textContent = `-${penalidadRetiros.toFixed(1)}%`;
+        if (textDemora) textDemora.textContent = `Aprob. 6 h: ${penalidadHistorial.aprob6h.toFixed(1)} · meta ${penalidadHistorial.meta} (${penalidadHistorial.medidos} turnos)`;
     } else {
         if (cardRetiros) cardRetiros.style.display = 'none';
     }
