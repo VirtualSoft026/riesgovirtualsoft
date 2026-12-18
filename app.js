@@ -1373,7 +1373,7 @@ const documentUrls = {
     "Revisión de Eventos.mp4": "https://drive.google.com/file/d/1SB9ePi1EOJU05hzOsxOyl7BeNvCN1hOh/view?usp=sharing",
     "Validación SEON.mp4": "https://drive.google.com/file/d/1JFf5basGD0gmrAVIy5AlMK1DBHYgE6JC/view?usp=sharing",
     "Guia Depositos Seguros Correo de Alertas.pdf":"https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=4A7VDC",
-    "Socialización Abuso de Bonos.mp4":"https://virtualsoftserv.sharepoint.com/:v:/s/GestindeRiesgo/IQBZAOQJGWqcTKcP452ukMLZAS7S3XZj7xf1Wo3jzcSSDls?e=6duGI3"
+    "Socialización Abuso de Bonos.mp4":"https://drive.google.com/file/d/1SB9ePi1EOJU05hzOsxOyl7BeNvCN1hOh/view?usp=drive_link"
 };
 
 function getDocUrl(fileName) {
