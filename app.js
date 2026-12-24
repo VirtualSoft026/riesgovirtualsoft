@@ -979,6 +979,7 @@ function parseSheetRange(sheetName, year = 2026, fallbackMonth = 0) {
         
         let startDate = new Date(year, startMonth, startDay, 0, 0, 0);
         let endDate = new Date(year, endMonth, endDay, 23, 59, 59);
+        if (endDate < startDate) endDate.setFullYear(endDate.getFullYear() + 1);
         return { start: startDate, end: endDate };
     }
     
@@ -1020,11 +1021,14 @@ function getWeekSheet(sheetNames, targetDate) {
 
     let hasDatedSheet = false;
     for (let name of sheetNames) {
-        let r = parseSheetRange(name, year, fallbackMonth);
-        if (r) {
-            hasDatedSheet = true;
-            if (targetDate >= r.start && targetDate <= r.end) {
-                return name;
+        // Probar el año anterior y el actual: una semana puede cruzar el cambio de año (28 Dic - 03 Ene)
+        for (const y of [year - 1, year]) {
+            let r = parseSheetRange(name, y, fallbackMonth);
+            if (r) {
+                hasDatedSheet = true;
+                if (targetDate >= r.start && targetDate <= r.end) {
+                    return name;
+                }
             }
         }
     }
