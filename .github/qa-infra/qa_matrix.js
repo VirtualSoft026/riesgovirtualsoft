@@ -15,12 +15,16 @@ const DATABASE_NAMESPACE = PROJECT_ID;
 const EXPECTED_R0_SHA256 = process.env.EXPECTED_R0_SHA256
   || '944a56d498d362723f6c8eba903f5123c78120a08deb868b1a5487e3d0c891ab';
 const EXPECTED_R1_SHA256 = process.env.EXPECTED_R1_SHA256
+  // Updated 2026-12-30: R1 adds documentos_recursos (Documentación links moved out of
+  // app.js) and the task assignment module nodes (taskSets, taskCatalog, taskAssignments
+  // validation, teleworkAssignments). Existing nodes are unchanged.
+  // Previous hash: 778bc484601640e034fcedea44a13cda2e3f6ffb067d26ada7500f7dab0b722b
   // Updated 2026-08-24: R1 now includes the Supervisor-can-create-only announcements
   // rule deployed by the co-lead to riskops-75637 (see database.rules.json). All
   // Supervisor-create validation lives inside the .write clause's Supervisor branch —
   // there is no separate .validate on $announcement_id, matching the literal deployed
   // rule the co-lead confirmed byte-for-byte.
-  || '778bc484601640e034fcedea44a13cda2e3f6ffb067d26ada7500f7dab0b722b';
+  || '8b1cb64d561d602706c5bb05229c1ca7083e3d590c6520b407e92fa8ebfe27a6';
 const F0_SHA = process.env.PRODUCT_BASE_SHA
   || '43537a043dc9548d4066aca670f26209b9e77430';
 const F1_SHA = process.env.RELEASE_CANDIDATE_SHA || 'WORKTREE_UNCOMMITTED';

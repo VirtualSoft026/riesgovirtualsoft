@@ -70,3 +70,6 @@ dry_run_output/
 docs/PROMPT_PRINCIPAL_RISKOPS.md
 .agents/
 
+# Kit de pruebas local del laboratorio (reglas, scripts y datos de prueba): no se publica
+pruebas-local-documentos/
+*_seed.json

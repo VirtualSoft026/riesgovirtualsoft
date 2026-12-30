@@ -81,6 +81,7 @@
                     <a href="#" class="nav-item" id="navMonitoreo" style="display: none;"><i class='bx bx-pulse'></i> Monitoreo</a>
                     <a href="#" class="nav-item" id="navEficienciaOperativa" style="display: none;"><i class='bx bx-line-chart'></i> Eficiencia Operativa</a>
                     <a href="#" class="nav-item" id="navTiempos" style="display: none;"><i class='bx bx-timer'></i> Control de Tiempos</a>
+                    <a href="#" class="nav-item" id="navAsignacion" style="display: none;"><i class='bx bx-task'></i> Asignación de Tareas</a>
                     <a href="#" class="nav-item" id="navConfigGestores" style="display: none;"><i class='bx bx-cog'></i> Config. Gestores</a>
                 </div>
             </nav>
@@ -933,6 +934,9 @@
                 </div>
 
                 <!-- Vista: Configuración de Gestores -->
+            <!-- Vista: Asignación de Tareas (Admin y Supervisor). El contenido lo pinta js/asignacion.js -->
+            <div id="view-asignacion" class="view-panel" style="display: none; padding: 20px; overflow-y: auto; width: 100%; box-sizing: border-box; flex: 1;"></div>
+
             <div id="view-config-gestores" class="view-panel" style="display: none; padding: 20px; overflow-y: auto; width: 100%; box-sizing: border-box; flex: 1;">
                 <h2 class="panel-title" style="margin-bottom: 20px; color: var(--accent-primary);"><i class='bx bx-cog'></i> Configuración de Gestores</h2>
                 <div class="glass-panel" style="padding: 20px; border: 1px solid var(--accent-primary);">
@@ -1468,7 +1472,8 @@
     </div>
 
     <!-- Custom JS -->
-    <script src="app.js?v=20261204_semana"></script>
+    <script src="app.js?v=20261230_seguridad1"></script>
     <script src="js/tiempos.js?v=20260730_v3"></script>
+    <script src="js/asignacion.js?v=20261230_seguridad1"></script>
 </body>
 </html>

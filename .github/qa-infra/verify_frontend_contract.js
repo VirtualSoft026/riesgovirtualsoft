@@ -22,6 +22,15 @@ const inputs = [
     // recipients are passed as one comma-separated string. Supplying a third
     // string argument makes browsers treat it as a Blob filename and throws
     // before the shift report can be persisted.
+    // Updated 2026-12-30 (documentos + módulo de asignación): Documentación links are
+    // read from the documentos_recursos node instead of being hardcoded; Mis Tareas,
+    // Monitoreo, Horario and Teletrabajo also read the task assignment module
+    // (js/asignacion.js) and fall back to the Excel files when it is unavailable;
+    // four unused functions removed. When the module takes over a gestor's day, Excel
+    // tasks already worked in the shift (status or observation saved) stay visible and
+    // are not purged from active_sessions (see modulo_fallback.test.js).
+    // Previous hash (browser-aware inactivity):
+    // 1339753c0ff2b2929a0229c3c21c6fbbdb0a8f6970a41083698bc760ed8b6a73
     // Updated 2026-09-07 (browser-aware inactivity): the DOM fallback is
     // suspended while RiskOps is hidden or unfocused, and IdleDetector startup
     // is serialized so the explicit permission button reports real state.
@@ -70,7 +79,7 @@ const inputs = [
     // 2f2df93c989b2ceac887e60991721a91e39340a6f5c85d16269ff37590c521ff
     // f138e10c4eb80cbadfffd46c454926929467549132ce186745da19bf483f863d 
     // 547775e56a5ccb0888b0dd78bad39b86edeb711533032327980304d3c069bfff
-    sha: '1339753c0ff2b2929a0229c3c21c6fbbdb0a8f6970a41083698bc760ed8b6a73',
+    sha: '1605279621069984144f7e86eb46c1f7225d342200b70abadcd4aedd94174db2',
     mustContain: [
       "uid: userUid",
       "uid: currentUser.uid || firebase.auth().currentUser.uid",
