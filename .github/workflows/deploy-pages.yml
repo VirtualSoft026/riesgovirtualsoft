@@ -84,6 +84,27 @@ jobs:
             cp "$file" "_site/$file"
           done
 
+          # Cronogramas de los demás meses: la página busca "Cronograma <Mes>.xlsx" según la fecha.
+          # Nombres explícitos (sin globs); se publican solo si el archivo existe en el repo.
+          OPTIONAL_CRONOGRAMA_XLSX=(
+            "Cronograma de Tareas/Cronograma Enero.xlsx"
+            "Cronograma de Tareas/Cronograma Febrero.xlsx"
+            "Cronograma de Tareas/Cronograma Marzo.xlsx"
+            "Cronograma de Tareas/Cronograma Abril.xlsx"
+            "Cronograma de Tareas/Cronograma Octubre.xlsx"
+            "Cronograma de Tareas/Cronograma Noviembre.xlsx"
+            "Cronograma de Tareas/Cronograma Diciembre.xlsx"
+          )
+
+          for file in "${OPTIONAL_CRONOGRAMA_XLSX[@]}"; do
+            if [ -f "$file" ]; then
+              mkdir -p "_site/$(dirname "$file")"
+              cp "$file" "_site/$file"
+            else
+              echo "::notice::No existe en el repo y no se publica: $file"
+            fi
+          done
+
           python3 - <<'PY'
           import os
           import sys
@@ -110,6 +131,13 @@ jobs:
               "Cronograma de Tareas/Cronograma Julio.xlsx",
               "Cronograma de Tareas/Cronograma Agosto.xlsx",
               "Cronograma de Tareas/Cronograma Septiembre.xlsx",
+              "Cronograma de Tareas/Cronograma Enero.xlsx",
+              "Cronograma de Tareas/Cronograma Febrero.xlsx",
+              "Cronograma de Tareas/Cronograma Marzo.xlsx",
+              "Cronograma de Tareas/Cronograma Abril.xlsx",
+              "Cronograma de Tareas/Cronograma Octubre.xlsx",
+              "Cronograma de Tareas/Cronograma Noviembre.xlsx",
+              "Cronograma de Tareas/Cronograma Diciembre.xlsx",
               "Horario/Horario 2026.xlsx",
               "Teletrabajo/Teletrabajo.xlsx",
           }

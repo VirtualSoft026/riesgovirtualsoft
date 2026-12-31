@@ -10,9 +10,11 @@
 //   - una asignación solo se acepte para usuarios con rol Gestor, con fecha AAAA-MM-DD, para una tarea del
 //     catálogo y con un horario 'HH:MM-HH:MM' (el del set o una hora puntual que elige el supervisor);
 //   - el teletrabajo se marque con true solo para gestores, por Admin o Supervisor;
+//   - el horario semanal (horarioSemanal/{lunes}/{uid}) lo lean los aprobados y lo escriban Admin y Supervisor,
+//     solo para gestores, con turnos 'HH:MM-HH:MM' (hasta 4 tramos con '/') o un estado en texto;
 //   - cada gestor lea solo lo suyo.
 //
-// 45 casos.
+// 59 casos.
 //
 // AVISO: database.rules.json queda fuera del pin de qa_matrix.js (EXPECTED_R1_SHA256).
 // Ese hash debe actualizarse en el mismo PR.
@@ -157,6 +159,34 @@ caso('TEL-07', 'Fecha con formato incorrecto rechazada', (e) =>
   assertFails(db(e, U.SUP).ref(`teleworkAssignments/${U.G1}/2027-1-5`).set(true)));
 caso('TEL-08', 'Supervisor quita el teletrabajo', (e) =>
   assertSucceeds(db(e, U.SUP).ref(`teleworkAssignments/${U.G2}/${FECHA}`).remove()));
+
+// Horario semanal (pestaña Horario): lo leen los aprobados; lo escriben Admin y Supervisor
+const HS = (uid, fecha, dia, nombre = 'QA Gestor') => ({ [uid]: { nombre, dias: { [fecha]: dia } } });
+caso('HS-01', 'Gestor aprobado lee el horario de todo el equipo', (e) => assertSucceeds(db(e, U.G1).ref('horarioSemanal').once('value')));
+caso('HS-02', 'Sin sesión no lee el horario', (e) => assertFails(db(e, null).ref('horarioSemanal').once('value')));
+caso('HS-03', 'Usuario pendiente no lee el horario', (e) => assertFails(db(e, U.PEND).ref('horarioSemanal').once('value')));
+caso('HS-04', 'Supervisor guarda turno y teletrabajo', (e) =>
+  assertSucceeds(db(e, U.SUP).ref('horarioSemanal/2027-01-04').update(HS(U.G1, FECHA, { turno: M, tele: true }))));
+caso('HS-05', 'Turno con dos tramos aceptado', (e) =>
+  assertSucceeds(db(e, U.SUP).ref('horarioSemanal/2027-01-04').update(HS(U.G2, FECHA, { turno: '09:00-13:00/14:00-18:00' }))));
+caso('HS-06', 'Estado con tilde aceptado (Día de la familia)', (e) =>
+  assertSucceeds(db(e, U.SUP).ref('horarioSemanal/2027-01-11').update(HS(U.G1, '2027-01-11', { turno: 'Día de la familia' }))));
+caso('HS-07', 'Gestor no escribe el horario', (e) =>
+  assertFails(db(e, U.G1).ref('horarioSemanal/2027-01-18').update(HS(U.G1, '2027-01-18', { turno: M }))));
+caso('HS-08', 'Turno mal escrito rechazado', (e) =>
+  assertFails(db(e, U.SUP).ref('horarioSemanal/2027-01-18').update(HS(U.G1, '2027-01-18', { turno: '8am-4pm' }))));
+caso('HS-09', 'Turno con caracteres de código rechazado', (e) =>
+  assertFails(db(e, U.SUP).ref('horarioSemanal/2027-01-18').update(HS(U.G1, '2027-01-18', { turno: '<img src=x>' }))));
+caso('HS-10', 'No se asigna horario a un supervisor', (e) =>
+  assertFails(db(e, U.SUP).ref('horarioSemanal/2027-01-18').update(HS(U.SUP, '2027-01-18', { turno: M }))));
+caso('HS-11', 'Campo no previsto en el día rechazado', (e) =>
+  assertFails(db(e, U.SUP).ref('horarioSemanal/2027-01-18').update(HS(U.G1, '2027-01-18', { turno: M, nota: 'x' }))));
+caso('HS-12', 'Teletrabajo distinto de true rechazado', (e) =>
+  assertFails(db(e, U.SUP).ref('horarioSemanal/2027-01-18').update(HS(U.G1, '2027-01-18', { tele: 'si' }))));
+caso('HS-13', 'Gestor sin nombre rechazado', (e) =>
+  assertFails(db(e, U.SUP).ref(`horarioSemanal/2027-01-25/${U.G1}`).set({ dias: { '2027-01-25': { turno: M } } })));
+caso('HS-14', 'Semana con clave que no es fecha rechazada', (e) =>
+  assertFails(db(e, U.SUP).ref('horarioSemanal/semana1').update(HS(U.G1, '2027-01-18', { turno: M }))));
 
 async function main() {
   const env = await initializeTestEnvironment({
