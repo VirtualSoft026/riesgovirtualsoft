@@ -222,6 +222,36 @@
         }
       }
     },
+    "horarioSemanal": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true",
+      "$lunes": {
+        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')",
+        ".validate": "$lunes.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && newData.hasChildren()",
+        "$uid": {
+          ".validate": "newData.hasChildren(['nombre']) && root.child('users').child($uid).child('role').val() === 'Gestor'",
+          "nombre": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 120"
+          },
+          "dias": {
+            "$fecha": {
+              ".validate": "$fecha.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && (newData.hasChild('turno') || newData.hasChild('tele'))",
+              "turno": {
+                ".validate": "newData.isString() && (newData.val().matches(/^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]([/]([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]){0,3}$/) || newData.val().matches(/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]{1,40}$/))"
+              },
+              "tele": {
+                ".validate": "newData.val() === true"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
     "taskProgress": {
       "$uid": {
         "$date": {

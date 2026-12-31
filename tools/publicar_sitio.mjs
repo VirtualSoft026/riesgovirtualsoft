@@ -31,16 +31,24 @@ const APLICACION = [
 ];
 
 // Datos operativos que hoy lee la página. Se dejan de publicar cuando el módulo de asignación
-// los reemplace por completo.
+// los reemplace por completo. La página busca el cronograma por el nombre del mes ("Cronograma Enero.xlsx"),
+// así que están los 12 meses; si un mes no existe en el repo, simplemente no se publica.
 const DATOS = [
   'kpi_operativos_v2.json',
   'Retiros/retiros_data.json',
   'Tareas Riesgo/Tareas de Riesgo.xlsx',
+  'Cronograma de Tareas/Cronograma Enero.xlsx',
+  'Cronograma de Tareas/Cronograma Febrero.xlsx',
+  'Cronograma de Tareas/Cronograma Marzo.xlsx',
+  'Cronograma de Tareas/Cronograma Abril.xlsx',
   'Cronograma de Tareas/Cronograma Mayo.xlsx',
   'Cronograma de Tareas/Cronograma Junio.xlsx',
   'Cronograma de Tareas/Cronograma Julio.xlsx',
   'Cronograma de Tareas/Cronograma Agosto.xlsx',
   'Cronograma de Tareas/Cronograma Septiembre.xlsx',
+  'Cronograma de Tareas/Cronograma Octubre.xlsx',
+  'Cronograma de Tareas/Cronograma Noviembre.xlsx',
+  'Cronograma de Tareas/Cronograma Diciembre.xlsx',
   'Horario/Horario 2026.xlsx',
   'Teletrabajo/Teletrabajo.xlsx',
 ];

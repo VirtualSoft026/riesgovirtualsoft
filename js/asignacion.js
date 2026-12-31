@@ -5,7 +5,11 @@
 //                                                   cada horario es 'HH:MM-HH:MM' (24 h); si falta, el set no aplica ese día
 //   taskCatalog/{taskId}                         -> { setId, tarea, detalle, dia, instrucciones, documento, activa }
 //   taskAssignments/{uid}/{AAAA-MM-DD}/{taskId}  -> horario con que se programó, 'HH:MM-HH:MM'
-//   teleworkAssignments/{uid}/{AAAA-MM-DD}       -> true (ese día el gestor trabaja remoto)
+//   horarioSemanal/{lunes}/{uid}                 -> { nombre, dias: { 'AAAA-MM-DD': { turno?, tele? } } }
+//                                                   turno 'HH:MM-HH:MM' (o varios con '/') o un estado (Descansa, Vacaciones...);
+//                                                   tele: ese día trabaja remoto. Lo leen todos los aprobados; es la fuente de
+//                                                   la pestaña Horario y de Horario y Teletrabajo.
+//   teleworkAssignments/{uid}/{AAAA-MM-DD}       -> true (teletrabajo guardado antes de la pestaña Horario; solo se lee)
 //
 // Vista "Asignar tareas": filtro de fechas (Desde/Hasta) y una tabla con una fila por tarea en cada set
 // donde existe (la tarea con su set y horario en la primera columna), columnas de lunes a viernes y luego
@@ -87,7 +91,10 @@
         filtroSet: '',           // setId para ver y asignar un solo set (turno); '' = todos
         editandoTarea: null,
         excelRevisado: false,
-        conteoHistorial: null,   // { limite, n } gestores con historial anterior al límite
+        conteoHistorial: null,
+        importado: null,         // fecha -> { tareas: { taskId: uid | '' | null }, sets: Set } del cronograma importado
+        tareasNuevas: {},        // tareas del cronograma importado que se crean en el catálogo al guardar
+        resumenImportacion: '',   // { limite, n } gestores con historial anterior al límite
         asignacionesHoy: null,
         nombresPorUid: {},
     };
@@ -389,15 +396,66 @@
         return promesa;
     }
 
+    // ---------- horario semanal en la base (pestaña Horario) ----------
+    // horarioSemanal/{lunes}/{uid} = { nombre, dias: { 'AAAA-MM-DD': { turno?, tele? } } }
+    //   turno: 'HH:MM-HH:MM' (uno o varios separados por '/') o un estado: Descansa, Vacaciones, Incapacidad...
+    //   tele: true si ese día trabaja remoto.
+    // Lo leen todos los usuarios aprobados (cada gestor ve el horario del equipo); lo escriben Supervisor y Admin.
+    const RE_TURNO_HORAS = new RegExp(`^${RE_HORARIO.source.slice(1, -1)}(/${RE_HORARIO.source.slice(1, -1)}){0,3}$`);
+    const RE_TURNO_ESTADO = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]{1,40}$/;
+    const TURNOS_FRECUENTES = ['08:00-16:00', '15:00-23:00', '19:00-02:00', '11:00-18:00', '08:00-17:00', '14:00-23:00'];
+    const ESTADOS_TURNO = ['Descansa', 'Vacaciones', 'Incapacidad', 'Permiso', 'Disponible'];
+    const MAX_SEMANAS_HORARIO = 6;
+
+    function turnoValido(t) {
+        return typeof t === 'string' && (RE_TURNO_HORAS.test(t) || RE_TURNO_ESTADO.test(t));
+    }
+
+    function horariosDeTurno(t) {
+        return String(t || '').split('/').filter((h) => RE_HORARIO.test(h));
+    }
+
+    // Texto del Excel o del usuario -> turno guardable: '8am - 4pm / 3pm - 11pm' -> '08:00-16:00/15:00-23:00'
+    function turnoDesdeTexto(textoTurno) {
+        const horarios = horariosDeTexto(textoTurno);
+        if (horarios.length) return horarios.slice(0, 4).join('/');
+        const estadoTexto = String(textoTurno || '').replace(/\s+/g, ' ').trim();
+        if (!estadoTexto) return 'Descansa';
+        const conocido = ESTADOS_TURNO.find((e) => normalizar(e) === normalizar(estadoTexto));
+        return conocido || (RE_TURNO_ESTADO.test(estadoTexto) ? estadoTexto.charAt(0).toUpperCase() + estadoTexto.slice(1) : null);
+    }
+
+    function etiquetaTurno(t) {
+        const horarios = horariosDeTurno(t);
+        return horarios.length ? horarios.map(etiquetaHorario).join(' / ') : String(t || '');
+    }
+
+    async function leerHorarioSemanal(desde, hasta) {
+        const inicio = desde < '1900-01-01' ? '0000-00-00' : lunesDe(desde);
+        const snap = await database.ref('horarioSemanal').orderByKey().startAt(inicio).endAt(hasta).once('value');
+        return snap.val() || {};
+    }
+
+    // Una semana del horario semanal manda sobre el Excel y las tareas solo si tiene turnos (no solo teletrabajo)
+    function semanaConTurnos(doc) {
+        return !!doc && Object.values(doc).some((u) => u && u.dias && Object.values(u.dias).some((d) => d && d.turno));
+    }
+
+    // Teletrabajo de un gestor un día: el de la pestaña Horario o, si quedó de antes, el de teleworkAssignments
+    function teleDeSemanal(semanal, uid, fecha) {
+        const doc = (semanal[lunesDe(fecha)] || {})[uid];
+        return !!(doc && doc.dias && doc.dias[fecha] && doc.dias[fecha].tele === true);
+    }
+
     async function leerSemanasProgramadas() {
-        if (typeof database === 'undefined') return { semanas: [], gestores: [], horariosPorGestor: {}, telePorGestor: {} };
+        if (typeof database === 'undefined') return { semanas: [] };
         const hoy = fechaLocal(new Date());
         const desde = sumarDias(lunesDe(hoy), -7 * SEMANAS_ATRAS_HORARIO);
         const hasta = sumarDias(lunesDe(hoy), 7 * SEMANAS_ADELANTE_HORARIO - 1);
-        const gestores = await gestoresVisibles();
+        const [gestores, semanal] = await Promise.all([gestoresVisibles(), leerHorarioSemanal(desde, hasta).catch(() => ({}))]);
         const horariosPorGestor = {};
         const telePorGestor = {};
-        const lunesConDatos = new Set();
+        const lunesConDatos = new Set(Object.keys(semanal).filter((l) => RE_FECHA.test(l)));
         await Promise.all(gestores.map(async (g) => {
             const [sa, st] = await Promise.all([
                 database.ref(`taskAssignments/${g.uid}`).orderByKey().startAt(desde).endAt(hasta).once('value'),
@@ -420,8 +478,29 @@
             });
         }));
         gestores.sort((a, b) => a.name.localeCompare(b.name, 'es'));
-        const semanas = [...lunesConDatos].sort().map((lunes) => ({ lunes, dias: [0, 1, 2, 3, 4, 5, 6].map((i) => sumarDias(lunes, i)) }));
-        return { semanas, gestores, horariosPorGestor, telePorGestor };
+        // Cada semana: si está en la pestaña Horario, esa manda (todo el equipo); si no, se arma con las tareas asignadas.
+        const semanas = [...lunesConDatos].sort().map((lunes) => {
+            const dias = [0, 1, 2, 3, 4, 5, 6].map((i) => sumarDias(lunes, i));
+            const doc = semanal[lunes];
+            let filas;
+            if (semanaConTurnos(doc)) {
+                filas = Object.keys(doc).filter((uid) => doc[uid] && doc[uid].nombre)
+                    .sort((a, b) => String(doc[a].nombre).localeCompare(String(doc[b].nombre), 'es'))
+                    .map((uid) => ({
+                        nombre: doc[uid].nombre,
+                        textos: dias.map((f) => { const d = (doc[uid].dias || {})[f]; return d && d.turno ? etiquetaTurno(d.turno) : 'Descansa'; }),
+                        tele: dias.map((f) => teleDeSemanal(semanal, uid, f) || !!(telePorGestor[uid] || {})[f]),
+                    }));
+            } else {
+                filas = gestores.map((g) => ({
+                    nombre: g.name,
+                    textos: dias.map((f) => { const h = (horariosPorGestor[g.uid] || {})[f]; return h ? h.map(etiquetaHorario).join(' / ') : 'Descansa'; }),
+                    tele: dias.map((f) => !!(telePorGestor[g.uid] || {})[f] || teleDeSemanal(semanal, g.uid, f)),
+                }));
+            }
+            return { lunes, dias, filas };
+        });
+        return { semanas };
     }
 
     function textoCorto(fecha) {
@@ -455,7 +534,7 @@
     // Filas del Horario con las semanas programadas en la base (reemplazan a las del Excel), en orden de fecha.
     async function combinarHorarioConModulo(filasExcel) {
         const filas = Array.isArray(filasExcel) ? filasExcel : [];
-        const { semanas, gestores, horariosPorGestor } = await semanasProgramadas();
+        const { semanas } = await semanasProgramadas();
         if (!semanas.length) return filas;
         const semanasBase = new Set(semanas.map((s) => s.lunes));
         const prefijo = [];
@@ -477,19 +556,14 @@
                 i++;
             }
         }
-        const deBase = semanas.map((s) => {
-            const filasBloque = [
+        const deBase = semanas.map((s) => ({
+            lunes: s.lunes,
+            filas: [
                 [''].concat(s.dias),
                 [''].concat(s.dias.map((f) => NOMBRES_DIA_LARGO[parseFecha(f).getDay()])),
-            ];
-            gestores.forEach((g) => {
-                filasBloque.push([g.name].concat(s.dias.map((f) => {
-                    const horarios = (horariosPorGestor[g.uid] || {})[f];
-                    return horarios ? horarios.map(etiquetaHorario).join(' / ') : 'Descansa';
-                })));
-            });
-            return { lunes: s.lunes, filas: filasBloque };
-        });
+                ...s.filas.map((g) => [g.nombre].concat(g.textos)),
+            ],
+        }));
         const todos = bloques.filter((b) => !semanasBase.has(b.lunes)).concat(deBase)
             .sort((a, b) => String(a.lunes).localeCompare(String(b.lunes)));
         const resultado = prefijo.slice();
@@ -499,7 +573,7 @@
 
     async function combinarTeletrabajoConModulo(bloquesExcel, rangoDeBloque) {
         const bloques = Array.isArray(bloquesExcel) ? bloquesExcel : [];
-        const { semanas, gestores, telePorGestor } = await semanasProgramadas();
+        const { semanas } = await semanasProgramadas();
         if (!semanas.length) return bloques;
         const semanasBase = new Set(semanas.map((s) => s.lunes));
         const rango = (b) => b.rango || (typeof rangoDeBloque === 'function' ? rangoDeBloque(b) : null);
@@ -510,9 +584,9 @@
         const deBase = semanas.map((s) => ({
             label: `Semana del ${textoCorto(s.dias[0])} al ${textoCorto(s.dias[6])} ${parseFecha(s.dias[6]).getFullYear()}`,
             rango: { inicio: parseFecha(s.dias[0]), fin: parseFecha(s.dias[6]) },
-            data: gestores.map((g) => ({
-                gestor: g.name,
-                dia: s.dias.filter((f) => (telePorGestor[g.uid] || {})[f]).map((f) => NOMBRES_DIA_LARGO[parseFecha(f).getDay()]).join(', '),
+            data: s.filas.map((g) => ({
+                gestor: g.nombre,
+                dia: s.dias.filter((f, i) => g.tele[i]).map((f) => NOMBRES_DIA_LARGO[parseFecha(f).getDay()]).join(', '),
             })),
         }));
         return conservados.concat(deBase).sort((a, b) => {
@@ -526,7 +600,8 @@
     async function cargarBase() {
         const [datos, usersSnap] = await Promise.all([leerSetsYCatalogo(), database.ref('users').once('value')]);
         estado.sets = datos.sets;
-        estado.catalogo = datos.catalogo;
+        // Las tareas de un cronograma importado que aún no se guarda siguen en la tabla
+        estado.catalogo = Object.assign(datos.catalogo, estado.tareasNuevas || {});
         const users = usersSnap.val() || {};
         estado.uidsGestores = Object.keys(users).filter((uid) => users[uid] && users[uid].role === 'Gestor');
         estado.nombres = {};
@@ -680,7 +755,9 @@
         const fechas = fechasDelRango(desde, hasta);
         const original = {};
         const teleOriginal = {};
-        fechas.forEach((f) => { original[f] = {}; teleOriginal[f] = {}; });
+        const teleLegado = {};
+        fechas.forEach((f) => { original[f] = {}; teleOriginal[f] = {}; teleLegado[f] = {}; });
+        const semanal = await leerHorarioSemanal(desde, hasta).catch(() => ({}));
         await Promise.all(estado.uidsGestores.map(async (uid) => {
             const [sa, st] = await Promise.all([
                 database.ref(`taskAssignments/${uid}`).orderByKey().startAt(desde).endAt(hasta).once('value'),
@@ -693,7 +770,8 @@
                 Object.keys(asig[f] || {}).forEach((id) => {
                     original[f][`${id}|${dia}`] = { uid, valor: asig[f][id] };
                 });
-                if (tele[f] === true) teleOriginal[f][uid] = true;
+                if (tele[f] === true) { teleOriginal[f][uid] = true; teleLegado[f][uid] = true; }
+                if (teleDeSemanal(semanal, uid, f)) teleOriginal[f][uid] = true;
             });
         }));
 
@@ -721,8 +799,10 @@
         });
 
         if (turno !== secuenciaRango) return false;
+        Object.keys(estado.tareasNuevas || {}).forEach((id) => { delete estado.catalogo[id]; });
         Object.assign(estado, {
-            desde, hasta, fechas, original, celdas, teleOriginal, teleCeldas,
+            importado: null, tareasNuevas: {}, resumenImportacion: '',
+            desde, hasta, fechas, original, celdas, teleOriginal, teleLegado, teleCeldas,
             horas, horasTocadas: new Set(), tocadas: new Set(), teleTocadas: new Set(), rangoPendiente: false, cambiosSinGuardar: false,
         });
         return true;
@@ -731,12 +811,13 @@
     // Lo que debe quedar guardado en una fecha: { 'uid|taskId': horario }. Los turnos finalizados no cambian.
     function asignacionDelDia(fecha, ahora) {
         const dia = diaDeFecha(fecha);
-        const tipo = tipoDeDia(dia);
         const resultado = {};
         const original = estado.original[fecha] || {};
         const claves = new Set(Object.keys(original));
         estado.tocadas.forEach((c) => { if (c.endsWith(`|${dia}`)) claves.add(c); });
         estado.horasTocadas.forEach((c) => { if (c.endsWith(`|${dia}`) && estado.celdas[c]) claves.add(c); });
+        const importado = estado.importado && estado.importado[fecha];
+        if (importado) Object.keys(importado.tareas).forEach((id) => claves.add(`${id}|${dia}`));
         claves.forEach((clave) => {
             const id = clave.split('|')[0];
             const antes = original[clave];
@@ -751,7 +832,11 @@
             let horario;
             if (estado.horasTocadas.has(clave) && h !== VARIA) horario = horaCelda || horarioSet;
             else horario = antes ? antes.valor : (horaCelda || horarioSet);
+            if (importado && importado.horas && importado.horas[id] && !estado.tocadas.has(clave) && !estado.horasTocadas.has(clave)) {
+                horario = importado.horas[id];
+            }
             let uid = antes ? antes.uid : '';
+            if (importado && !estado.tocadas.has(clave)) uid = uidImportado(fecha, clave);
             if (estado.tocadas.has(clave)) {
                 const v = estado.celdas[clave];
                 if (v !== VARIA) uid = v || '';
@@ -780,6 +865,17 @@
     async function guardarRango() {
         const ahora = new Date();
         const updates = {};
+        const nuevas = estado.tareasNuevas || {};
+        if (Object.keys(nuevas).length) {
+            const actual = (await database.ref('taskCatalog').once('value')).val() || {};
+            Object.keys(nuevas).forEach((id) => {
+                const otra = actual[id];
+                if (otra && !(otra.setId === nuevas[id].setId && normalizar(otra.tarea) === normalizar(nuevas[id].tarea))) {
+                    throw new Error('Otra persona creó una tarea con el mismo código. Vuelve a importar el cronograma.');
+                }
+                if (!otra && RE_ID_TAREA.test(id)) updates[`taskCatalog/${id}`] = nuevas[id];
+            });
+        }
         estado.fechas.forEach((fecha) => {
             const antes = {};
             Object.keys(estado.original[fecha] || {}).forEach((clave) => {
@@ -799,19 +895,27 @@
             const teleNuevo = teleDelDia(fecha);
             new Set([...Object.keys(teleAntes), ...Object.keys(teleNuevo)]).forEach((uid) => {
                 if (!RE_UID.test(uid)) return;
-                if (!!teleAntes[uid] !== !!teleNuevo[uid]) updates[`teleworkAssignments/${uid}/${fecha}`] = teleNuevo[uid] ? true : null;
+                if (!!teleAntes[uid] === !!teleNuevo[uid]) return;
+                const base = `horarioSemanal/${lunesDe(fecha)}/${uid}`;
+                updates[`${base}/dias/${fecha}/tele`] = teleNuevo[uid] ? true : null;
+                if (teleNuevo[uid]) updates[`${base}/nombre`] = texto(estado.nombres[uid] || uid, 120);
+                if (!teleNuevo[uid] && (estado.teleLegado[fecha] || {})[uid]) updates[`teleworkAssignments/${uid}/${fecha}`] = null;
             });
         });
         if (Object.keys(updates).length > 0) {
             await database.ref().update(updates);
             cacheSemanas = null;
         }
+        estado.tareasNuevas = {};
+        estado.importado = null;
+        estado.resumenImportacion = '';
         return Object.keys(updates).length;
     }
 
     // ---------- descarga e historial ----------
     async function filasHistorial(desde, hasta) {
         const filas = [];
+        const semanal = await leerHorarioSemanal(desde, hasta).catch(() => ({}));
         await Promise.all(estado.uidsGestores.map(async (uid) => {
             const [sa, st] = await Promise.all([
                 database.ref(`taskAssignments/${uid}`).orderByKey().startAt(desde).endAt(hasta).once('value'),
@@ -819,6 +923,9 @@
             ]);
             const asig = sa.val() || {};
             const tele = st.val() || {};
+            Object.keys(semanal).forEach((l) => Object.keys(((semanal[l] || {})[uid] || {}).dias || {}).forEach((f) => {
+                if (f >= desde && f <= hasta && teleDeSemanal(semanal, uid, f)) tele[f] = true;
+            }));
             new Set([...Object.keys(asig), ...Object.keys(tele)]).forEach((f) => {
                 const ids = Object.keys(asig[f] || {});
                 const base = { Fecha: f, Día: NOMBRES_DIA_LARGO[parseFecha(f).getDay()] };
@@ -871,6 +978,8 @@
             Object.keys(sa.val() || {}).forEach((f) => { updates[`taskAssignments/${uid}/${f}`] = null; });
             Object.keys(st.val() || {}).forEach((f) => { updates[`teleworkAssignments/${uid}/${f}`] = null; });
         }));
+        const semanasViejas = await database.ref('horarioSemanal').orderByKey().endAt(sumarDias(limite, -7)).once('value');
+        Object.keys(semanasViejas.val() || {}).forEach((l) => { if (RE_FECHA.test(l)) updates[`horarioSemanal/${l}`] = null; });
         if (Object.keys(updates).length) await database.ref().update(updates);
         cacheSemanas = null;
         estado.conteoHistorial = null;
@@ -890,6 +999,745 @@
         return n;
     }
 
+    // ---------- importar el Cronograma mensual en Excel ----------
+    // Formato: una hoja por semana ("Semana 2 - 07 al 13 de Dic", "Semana 5 - 31 Dic al 3 Ene"), con bloques
+    // "Set 1 Mañana", "Set 1 Tarde", "Set 1 Noche", "Set 1 Sábado", "Set 2 Domingo"... Debajo de cada bloque
+    // va una fila "Cronograma ... | Gestor" y luego una fila por tarea con el gestor en la columna siguiente.
+    // Lo importado llena la tabla de esas fechas; nada se guarda hasta pulsar Guardar.
+    const MAX_BYTES_CRONOGRAMA = 5 * 1024 * 1024;
+    const MAX_FILAS_HOJA = 2000;
+    const MESES_CORTOS = { ene: 0, feb: 1, mar: 2, abr: 3, may: 4, jun: 5, jul: 6, ago: 7, sep: 8, set: 8, oct: 9, nov: 10, dic: 11 };
+    const RE_BLOQUE = /^set\s*\d+\b/i;
+
+    function limpiarTexto(t) {
+        return normalizar(t).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    // Mismas equivalencias que usa app.js para cruzar el cronograma con el catálogo
+    // La hora de inicio escrita al final ("desde las 11:00 am", "6:00 pm") no cambia la tarea
+    function sinHoraFinal(t) {
+        const base = String(t || '').replace(/\s*(desde\s+las?\s+)?\d{1,2}(:\d{2})?\s*(am|pm)\s*$/i, '').replace(/\s+/g, ' ').trim();
+        return base || String(t || '').replace(/\s+/g, ' ').trim();
+    }
+
+    function nombreTareaComparable(t) {
+        const c = limpiarTexto(sinHoraFinal(t));
+        if (c.includes('conciliacion de pasarelas')) return 'conciliacion de pasarelas';
+        if (c.includes('revision de billetera') || c.includes('billetera usuarios')) return 'revision de billetera usuarios pdv';
+        if (c.includes('revision de eventos') || c.includes('revision de evento')) return 'revision de eventos';
+        return c;
+    }
+
+    function tareasCoinciden(a, b) {
+        const x = nombreTareaComparable(a);
+        const y = nombreTareaComparable(b);
+        if (!x || !y) return false;
+        if (x === y) return true;
+        return Math.min(x.length, y.length) >= 15 && (x.includes(y) || y.includes(x)) && Math.abs(x.length - y.length) <= 6;
+    }
+
+    // Gestor del Excel (a veces solo el primer nombre) contra un gestor registrado
+    function gestorCoincide(nombreExcel, nombreRegistrado) {
+        const a = normalizar(nombreExcel).split(' ').filter((p) => p.length > 2);
+        const b = normalizar(nombreRegistrado).split(' ').filter((p) => p.length > 2);
+        if (!a.length || !b.length) return false;
+        const [corto, largo] = a.length <= b.length ? [a, b] : [b, a];
+        if (corto.length > 1) return corto.every((p) => largo.includes(p));
+        return largo.includes(corto[0]);
+    }
+
+    // 'Semana 5 - 31 Dic al 3 Ene' -> { inicio: '2026-12-31', fin: '2027-01-03' }. El año es el que deja las
+    // fechas más cerca de la fecha de referencia (normalmente hoy).
+    function rangoDeHoja(nombreHoja, referencia) {
+        // Sin el prefijo "Semana N -", para no tomar el número de la semana como un día
+        const t = normalizar(nombreHoja).replace(/^.*?semana\s*\d+\s*[-–]\s*/, '');
+        const m = t.match(/^(\d{1,2})\s*(?:de\s+)?([a-z]{3,})?\s*(?:al|a|-)\s*(\d{1,2})\s*(?:de\s+)?([a-z]{3,})/);
+        if (!m) return null;
+        const mesFin = MESES_CORTOS[m[4].slice(0, 3)];
+        const mesIni = m[2] && MESES_CORTOS[m[2].slice(0, 3)] !== undefined ? MESES_CORTOS[m[2].slice(0, 3)] : mesFin;
+        if (mesFin === undefined) return null;
+        const ref = parseFecha(referencia);
+        let mejor = null;
+        [ref.getFullYear() - 1, ref.getFullYear(), ref.getFullYear() + 1].forEach((y) => {
+            const ini = new Date(y, mesIni, Number(m[1]));
+            const fin = new Date(mesFin < mesIni ? y + 1 : y, mesFin, Number(m[3]));
+            if (ini.getDate() !== Number(m[1]) || fin.getDate() !== Number(m[3]) || fin < ini) return;
+            const distancia = Math.abs(ini - ref);
+            if (!mejor || distancia < mejor.distancia) mejor = { inicio: fechaLocal(ini), fin: fechaLocal(fin), distancia };
+        });
+        return mejor && diasEntre(mejor.inicio, mejor.fin) <= 31 ? { inicio: mejor.inicio, fin: mejor.fin } : null;
+    }
+
+    function bloquesDeHoja(filas) {
+        const bloques = [];
+        filas.slice(0, MAX_FILAS_HOJA).forEach((fila, r) => {
+            (fila || []).forEach((celda, c) => {
+                const etiqueta = String(celda || '').trim();
+                if (!RE_BLOQUE.test(etiqueta)) return;
+                const n = normalizar(etiqueta);
+                const tipo = n.includes('sabado') ? 'sabado' : n.includes('domingo') ? 'domingo' : 'habil';
+                const palabra = n.includes('noche') ? 'noche' : n.includes('tarde') ? 'tarde' : n.includes('manana') ? 'manana' : null;
+                const items = [];
+                for (let i = r + 1; i < Math.min(filas.length, MAX_FILAS_HOJA); i++) {
+                    const tarea = String(((filas[i] || [])[c]) || '').trim();
+                    const gestor = String(((filas[i] || [])[c + 1]) || '').trim();
+                    if (!tarea || RE_BLOQUE.test(tarea)) break;
+                    if (normalizar(tarea).startsWith('cronograma') || normalizar(gestor) === 'gestor') continue;
+                    items.push({ tarea: tarea.slice(0, LIMITES.tarea), gestor: gestor.slice(0, 120) });
+                }
+                bloques.push({ etiqueta, tipo, palabra, items });
+            });
+        });
+        return bloques;
+    }
+
+    // Set del módulo para un bloque: por el horario que tiene esa etiqueta en el Excel de Tareas de Riesgo; si no
+    // aparece ahí, por la palabra del bloque (mañana, tarde, noche) según la hora de inicio de cada set.
+    function setDeBloque(bloque, horariosPorEtiqueta, sets) {
+        const tipoHorario = bloque.tipo;
+        const h = horariosPorEtiqueta[limpiarTexto(bloque.etiqueta)];
+        if (h) {
+            const id = Object.keys(sets).find((k) => horarioDeSet(sets[k], tipoHorario) === h) ||
+                Object.keys(sets).find((k) => horarioDeSet(sets[k], 'habil') === h);
+            if (id) return { setId: id, porPalabra: false };
+        }
+        const conHorario = Object.keys(sets).filter((k) => horarioDeSet(sets[k], tipoHorario) || horarioDeSet(sets[k], 'habil'))
+            .map((k) => ({ k, h: horarioDeSet(sets[k], tipoHorario) || horarioDeSet(sets[k], 'habil') }))
+            .sort((a, b) => minutos(a.h.split('-')[0]) - minutos(b.h.split('-')[0]));
+        const inicio = (x) => minutos(x.h.split('-')[0]);
+        let elegido = null;
+        if (bloque.palabra === 'manana') elegido = conHorario.find((x) => inicio(x) < 12 * 60);
+        else if (bloque.palabra === 'tarde') elegido = conHorario.find((x) => inicio(x) >= 12 * 60 && inicio(x) < 19 * 60);
+        else if (bloque.palabra === 'noche') elegido = conHorario.find((x) => inicio(x) >= 19 * 60 || cruzaMedianoche(x.h));
+        return elegido ? { setId: elegido.k, porPalabra: true } : null;
+    }
+
+    // Plan de importación para el rango seleccionado (desde..hasta): qué gestor hace cada tarea en cada fecha,
+    // tareas nuevas para el catálogo y avisos de lo que no se pudo ubicar. No escribe nada.
+    // Lanza error si una pestaña con bloques no tiene el nombre estándar ("Semana N - D al D Mes"), si una fecha
+    // aparece en dos pestañas o si alguna fecha del rango seleccionado no está en ninguna pestaña.
+    function planCronograma(hojas, filasTareas, hoy, desde, hasta) {
+        const horariosPorEtiqueta = {};
+        (filasTareas || []).forEach((r) => {
+            const h = horarioDesdeExcel(r['Horario']);
+            const etiqueta = limpiarTexto(r['Set '] || r['Set']);
+            if (h && etiqueta && !horariosPorEtiqueta[etiqueta]) horariosPorEtiqueta[etiqueta] = h;
+        });
+        const catalogo = Object.assign({}, estado.catalogo);
+        const nuevas = {};
+        const usados = new Set(Object.keys(catalogo).map(Number));
+        idsDelExcel(filasTareas || []).forEach((id) => usados.add(id));
+        const porFecha = {};
+        const avisos = { gestores: {}, bloques: new Set(), porPalabra: new Set(), pasadas: 0 };
+        const buscarTarea = (setId, nombre) => Object.keys(catalogo).find((id) => catalogo[id].setId === setId && tareasCoinciden(nombre, catalogo[id].tarea));
+        const detalleDe = (nombre) => {
+            const fila = (filasTareas || []).find((r) => tareasCoinciden(nombre, r['Tarea']));
+            return fila ? fila['Detalle de Tarea'] : '';
+        };
+        const lista = (xs) => (xs.length > 10 ? `${xs.slice(0, 10).join(', ')} y ${xs.length - 10} más` : xs.join(', '));
+
+        // 1) Cada pestaña con bloques es un tramo de fechas; una semana puede venir partida en varias
+        //    (2 al 3 Ene, 4 al 4 Ene, 5 al 8 Ene...). Cada fecha debe estar en una sola pestaña.
+        const tramos = [];
+        const hojaDeFecha = {};
+        const sinFormato = [];
+        const repetidas = [];
+        hojas.forEach(({ nombre, filas }) => {
+            const bloques = bloquesDeHoja(filas);
+            if (!bloques.length) return;
+            const rango = rangoDeHoja(nombre, hoy);
+            if (!rango) { sinFormato.push(`«${nombre.trim()}»`); return; }
+            fechasDelRango(rango.inicio, rango.fin).forEach((f) => {
+                if (hojaDeFecha[f]) repetidas.push(`${textoCorto(f)} («${hojaDeFecha[f]}» y «${nombre.trim()}»)`);
+                else hojaDeFecha[f] = nombre.trim();
+            });
+            tramos.push({ rango, bloques });
+        });
+        if (sinFormato.length) throw new Error(`Estas pestañas no tienen el nombre estándar "Semana N - D al D Mes": ${lista(sinFormato)}.`);
+        if (repetidas.length) throw new Error(`Hay fechas repetidas en el cronograma: ${lista(repetidas)}. Cada fecha debe estar en una sola pestaña.`);
+        const faltantes = fechasDelRango(desde, hasta).filter((f) => !hojaDeFecha[f]);
+        if (faltantes.length) throw new Error(`Hay fechas sin cubrir en el rango seleccionado: ${lista(faltantes.map(textoCorto))}.`);
+
+        // 2) Asignaciones de las fechas del rango seleccionado (los días ya pasados no se modifican)
+        tramos.forEach(({ rango, bloques }) => {
+            const ubicados = bloques.map((b) => ({ b, set: setDeBloque(b, horariosPorEtiqueta, estado.sets) }));
+            fechasDelRango(rango.inicio, rango.fin).forEach((fecha) => {
+                if (fecha < desde || fecha > hasta) return;
+                if (fecha < hoy) { avisos.pasadas++; return; }
+                const tipo = tipoDeFecha(fecha);
+                ubicados.filter(({ b }) => b.tipo === tipo).forEach(({ b, set }) => {
+                    if (!set) { avisos.bloques.add(b.etiqueta); return; }
+                    if (set.porPalabra) avisos.porPalabra.add(`${b.etiqueta} → ${estado.sets[set.setId].nombre}`);
+                    b.items.forEach(({ tarea, gestor }) => {
+                        let id = buscarTarea(set.setId, tarea);
+                        if (!id) {
+                            id = String(idLibre(set.setId, sinHoraFinal(tarea), usados));
+                            usados.add(Number(id));
+                            catalogo[id] = entradaCatalogo({ setId: set.setId, tarea: sinHoraFinal(tarea), detalle: detalleDe(tarea), activa: true });
+                            nuevas[id] = catalogo[id];
+                        }
+                        if (!porFecha[fecha]) porFecha[fecha] = { tareas: {}, sets: new Set() };
+                        porFecha[fecha].sets.add(set.setId);
+                        // '' = sin gestor en el Excel (queda sin asignar); null = nombre no reconocido (no se toca)
+                        if (!gestor) { porFecha[fecha].tareas[id] = ''; return; }
+                        let candidatos = estado.gestores.filter((g) => gestorCoincide(gestor, g.name));
+                        if (candidatos.length > 1) {
+                            // "Daniel" prefiere a quien se llama Daniel de primer nombre, no a "Josué Daniel"
+                            const primero = normalizar(gestor).split(' ')[0];
+                            const porPrimerNombre = candidatos.filter((g) => normalizar(g.name).split(' ')[0] === primero);
+                            if (porPrimerNombre.length === 1) candidatos = porPrimerNombre;
+                        }
+                        if (candidatos.length !== 1) {
+                            avisos.gestores[gestor] = candidatos.length ? 'coincide con varios gestores' : 'no está registrado como gestor';
+                            porFecha[fecha].tareas[id] = null;
+                            return;
+                        }
+                        porFecha[fecha].tareas[id] = candidatos[0].uid;
+                    });
+                });
+            });
+        });
+        const total = Object.values(porFecha).reduce((n, d) => n + Object.values(d.tareas).filter(Boolean).length, 0);
+        return { porFecha, nuevas, avisos, total, desde, hasta };
+    }
+
+    // Gestor que queda en una fecha con lo importado (sin contar cambios hechos después a mano)
+    function uidImportado(fecha, clave) {
+        const id = clave.split('|')[0];
+        const base = ((estado.original[fecha] || {})[clave] || {}).uid || '';
+        const imp = estado.importado && estado.importado[fecha];
+        if (!imp) return base;
+        if (id in imp.tareas) return imp.tareas[id] === null ? base : imp.tareas[id];
+        const t = estado.catalogo[id];
+        return t && imp.sets.has(t.setId) ? '' : base;
+    }
+
+    async function leerArchivoExcel(archivo) {
+        if (!archivo || archivo.size > MAX_BYTES_CRONOGRAMA) throw new Error('El archivo supera 5 MB.');
+        if (!/\.xlsx?$/i.test(archivo.name || '')) throw new Error('El archivo debe ser .xlsx o .xls.');
+        const datos = typeof archivo.arrayBuffer === 'function'
+            ? await archivo.arrayBuffer()
+            : await new Promise((ok, falla) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = falla; r.readAsArrayBuffer(archivo); });
+        const libro = XLSX.read(datos, { type: 'array' });
+        return libro.SheetNames.slice(0, 60).map((nombre) => ({
+            nombre,
+            filas: XLSX.utils.sheet_to_json(libro.Sheets[nombre], { header: 1, defval: '' }),
+        }));
+    }
+
+    function resumenImportacion(plan) {
+        const partes = [`<b>Cronograma importado:</b> ${plan.total} asignaciones para el rango del ${esc(plan.desde)} al ${esc(plan.hasta)}. Revisa la tabla y pulsa <b>Guardar</b> para aplicarlo; hasta entonces no cambia nada.`];
+        const n = Object.keys(plan.nuevas).length;
+        if (n) partes.push(`${n} ${n === 1 ? 'tarea no estaba' : 'tareas no estaban'} en el catálogo y se crearán al guardar: ${Object.keys(plan.nuevas).map((id) => esc(plan.nuevas[id].tarea)).join(', ')}.`);
+        const g = Object.keys(plan.avisos.gestores);
+        if (g.length) partes.push(`Sin asignar porque el nombre ${g.map((x) => `«${esc(x)}» ${esc(plan.avisos.gestores[x])}`).join('; ')}.`);
+        if (plan.avisos.horaGestor && plan.avisos.horaGestor.size) partes.push(`Con el turno del gestor en el Horario, distinto al del set: ${[...plan.avisos.horaGestor].map(esc).join('; ')}.`);
+        if (plan.avisos.porPalabra.size) partes.push(`Ubicados por la palabra del bloque: ${[...plan.avisos.porPalabra].map(esc).join('; ')}.`);
+        if (plan.avisos.bloques.size) partes.push(`Bloques sin set equivalente (no se importaron): ${[...plan.avisos.bloques].map(esc).join(', ')}.`);
+        if (plan.avisos.pasadas) partes.push(`${plan.avisos.pasadas} ${plan.avisos.pasadas === 1 ? 'día del rango ya pasó y no se modifica' : 'días del rango ya pasaron y no se modifican'}.`);
+        return partes.map((p) => `<div style="margin: 2px 0;">${p}</div>`).join('');
+    }
+
+    // ---------- validación contra el Horario en Excel ----------
+    // El Horario dice qué turno trabaja cada gestor cada día; las tareas asignadas deben ser de ese turno.
+    const RUTA_EXCEL_HORARIO = 'Horario/Horario 2026.xlsx';
+    let horarioExcel = null;   // promesa: fecha -> [{ nombre, texto, horarios: ['HH:MM-HH:MM'] }]
+
+    // Todos los tramos de hora de un texto: '8am - 4pm / 3pm - 11pm' -> ['08:00-16:00', '15:00-23:00']
+    function horariosDeTexto(textoTurno) {
+        return String(textoTurno || '').split(/\/|\by\b|,|;/i).map(horarioDesdeExcel).filter(Boolean);
+    }
+
+    function fechaDeCeldaHorario(v) {
+        if (typeof v === 'number' && !isNaN(v)) {
+            const u = new Date(Date.UTC(1899, 11, 30) + v * 86400000);
+            return fechaLocal(new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate()));
+        }
+        const m = String(v || '').trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null;
+    }
+
+    function turnosPorFecha(filas) {
+        const porFecha = {};
+        for (let i = 0; i < filas.length; i++) {
+            if (!esFilaDeFechas(filas, i)) continue;
+            const columnas = {};
+            (filas[i] || []).forEach((v, c) => { if (c > 0) { const f = fechaDeCeldaHorario(v); if (f) columnas[c] = f; } });
+            for (let r = i + 2; r < filas.length; r++) {
+                const fila = filas[r];
+                const nombre = fila && String(fila[0] || '').trim();
+                if (!nombre || nombre.toUpperCase() === 'GESTOR') break;
+                Object.keys(columnas).forEach((c) => {
+                    const f = columnas[c];
+                    const texto = String(fila[c] || '').trim() || 'Descansa';
+                    if (!porFecha[f]) porFecha[f] = [];
+                    porFecha[f].push({ nombre, texto, horarios: horariosDeTexto(texto) });
+                });
+            }
+        }
+        return porFecha;
+    }
+
+    function leerHorarioExcel() {
+        if (!horarioExcel) {
+            horarioExcel = (async () => {
+                if (typeof XLSX === 'undefined' || typeof fetch !== 'function') throw new Error('sin XLSX');
+                const resp = await fetch(encodeURI(RUTA_EXCEL_HORARIO) + '?t=' + Date.now());
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const libro = XLSX.read(await resp.arrayBuffer(), { type: 'array' });
+                return turnosPorFecha(XLSX.utils.sheet_to_json(libro.Sheets[libro.SheetNames[0]], { header: 1, defval: '' }));
+            })();
+            horarioExcel.catch(() => { horarioExcel = null; });
+        }
+        return horarioExcel;
+    }
+
+    function olvidarHorario() { horarioExcel = null; }
+
+    // Turnos para validar: los de la pestaña Horario (base) mandan; donde no hay, los del Excel de Horario.
+    async function leerTurnos(desde, hasta) {
+        const [excel, semanal] = await Promise.all([
+            leerHorarioExcel().catch(() => ({})),
+            leerHorarioSemanal(desde, hasta).catch(() => ({})),
+        ]);
+        const turnos = Object.assign({}, excel);
+        Object.keys(semanal).filter((l) => RE_FECHA.test(l) && semanaConTurnos(semanal[l])).forEach((lunes) => {
+            const doc = semanal[lunes] || {};
+            for (let i = 0; i < 7; i++) {
+                const f = sumarDias(lunes, i);
+                turnos[f] = Object.keys(doc).filter((uid) => doc[uid] && doc[uid].nombre).map((uid) => {
+                    const d = (doc[uid].dias || {})[f] || {};
+                    const turno = d.turno || 'Descansa';
+                    return { uid, nombre: doc[uid].nombre, texto: etiquetaTurno(turno), horarios: horariosDeTurno(turno) };
+                });
+            }
+        });
+        return turnos;
+    }
+
+    function turnoDelGestor(turnos, fecha, nombreGestor, uid) {
+        const delDia = turnos[fecha] || [];
+        const porUid = uid && delDia.find((t) => t.uid === uid);
+        if (porUid) return porUid;
+        let candidatos = delDia.filter((t) => gestorCoincide(t.nombre, nombreGestor));
+        if (candidatos.length > 1) {
+            const primero = normalizar(nombreGestor).split(' ')[0];
+            const exactos = candidatos.filter((t) => normalizar(t.nombre).split(' ')[0] === primero);
+            if (exactos.length) candidatos = exactos;
+        }
+        return candidatos[0] || null;
+    }
+
+    // Diferencias entre lo que quedaría guardado (fechas de hoy en adelante) y el Horario.
+    function diferenciasConHorario(turnos, ahora) {
+        const hoy = fechaLocal(ahora);
+        const problemas = [];
+        estado.fechas.filter((f) => f >= hoy).forEach((fecha) => {
+            const porGestor = {};
+            Object.entries(asignacionDelDia(fecha, ahora)).forEach(([k, horario]) => {
+                const uid = k.split('|')[0];
+                if (!porGestor[uid]) porGestor[uid] = new Set();
+                porGestor[uid].add(horario);
+            });
+            Object.keys(porGestor).forEach((uid) => {
+                const nombre = estado.nombres[uid] || uid;
+                const usados = [...porGestor[uid]];
+                const turno = turnoDelGestor(turnos, fecha, nombre, uid);
+                const cuando = `${nombre} el ${textoCorto(fecha)}`;
+                if (!turnos[fecha]) problemas.push(`el Horario no tiene el ${textoCorto(fecha)}`);
+                else if (!turno) problemas.push(`${cuando}: no aparece en el Horario`);
+                else if (!turno.horarios.length) problemas.push(`${cuando}: figura como «${turno.texto}» y tiene tareas asignadas`);
+                else {
+                    const fuera = usados.filter((h) => !turno.horarios.includes(h));
+                    if (fuera.length) problemas.push(`${cuando}: tiene tareas de ${fuera.map(etiquetaHorario).join(' / ')} y su horario es ${turno.horarios.map(etiquetaHorario).join(' / ')}`);
+                }
+            });
+        });
+        return [...new Set(problemas)];
+    }
+
+    function listaCorta(xs) {
+        return xs.length > 8 ? `${xs.slice(0, 8).join('; ')}; y ${xs.length - 8} más` : xs.join('; ');
+    }
+
+    // Turno con que queda cada tarea importada: el que el gestor tiene ese día en el Horario. Si el gestor tiene
+    // varios turnos ese día, el del set; si no está, descansa o el Horario no tiene esa fecha, es un error.
+    function horasDesdeHorario(plan, turnos) {
+        const problemas = new Set();
+        const conHoraDelGestor = new Set();
+        Object.keys(plan.porFecha).forEach((fecha) => {
+            const d = plan.porFecha[fecha];
+            const tipo = tipoDeFecha(fecha);
+            d.horas = {};
+            Object.keys(d.tareas).forEach((id) => {
+                const uid = d.tareas[id];
+                if (!uid) return;
+                const t = plan.nuevas[id] || estado.catalogo[id];
+                const s = estado.sets[t.setId];
+                const hSet = horarioDeSet(s, tipo) || TIPOS.map((x) => horarioDeSet(s, x)).find(Boolean);
+                const nombre = estado.nombres[uid] || uid;
+                const cuando = `${nombre} el ${textoCorto(fecha)}`;
+                if (!turnos[fecha]) { problemas.add(`el Horario no tiene el ${textoCorto(fecha)}`); return; }
+                const turno = turnoDelGestor(turnos, fecha, nombre, uid);
+                if (!turno) { problemas.add(`${cuando}: no aparece en el Horario`); return; }
+                if (!turno.horarios.length) { problemas.add(`${cuando}: figura como «${turno.texto}» y tiene tareas asignadas`); return; }
+                const h = turno.horarios.includes(hSet) ? hSet : turno.horarios.length === 1 ? turno.horarios[0] : null;
+                if (!h) { problemas.add(`${cuando}: tiene ${turno.horarios.map(etiquetaHorario).join(' y ')} en el Horario y ninguno es el del ${s.nombre}`); return; }
+                d.horas[id] = h;
+                if (h !== hSet) conHoraDelGestor.add(`${t.tarea} (${s.nombre}) con ${etiquetaHorario(h)}`);
+            });
+        });
+        plan.avisos.horaGestor = conHoraDelGestor;
+        return [...problemas];
+    }
+
+    // Importa el cronograma para el rango seleccionado en Desde y Hasta (normalmente una semana).
+    // Debe coincidir con el Horario: cada tarea queda con el turno del gestor ese día, y si un gestor tiene
+    // tareas un día que descansa o no aparece en el Horario, no se importa nada y se muestra el error.
+    async function importarCronograma(hojas) {
+        if (estado.rangoPendiente || !estado.desde || !estado.hasta) throw new Error('Espera a que carguen las fechas seleccionadas y vuelve a importar.');
+        const hoy = fechaLocal(new Date());
+        const { desde, hasta } = estado;
+        const plan = planCronograma(hojas, await leerExcelTareas().catch(() => []), hoy, desde, hasta);
+        if (!Object.keys(plan.porFecha).length) throw new Error('El cronograma no tiene asignaciones para las fechas del rango seleccionado que aún no pasaron.');
+        const turnos = await leerTurnos(desde, hasta);
+        const problemasHorario = horasDesdeHorario(plan, turnos);
+        if (problemasHorario.length) throw new Error(`El cronograma no coincide con el Horario: ${listaCorta(problemasHorario)}.`);
+        if (estado.cambiosSinGuardar && !confirm('Hay cambios sin guardar. ¿Importar el cronograma y descartarlos?')) return null;
+        if (!(await cargarRango(desde, hasta))) return null;
+        Object.assign(estado.catalogo, plan.nuevas);
+        estado.tareasNuevas = plan.nuevas;
+        estado.importado = plan.porFecha;
+        // Lo que muestra cada celda: el gestor si es el mismo en todas las fechas de ese día, si no "varía"
+        [0, 1, 2, 3, 4, 5, 6].forEach((dia) => {
+            const delDia = estado.fechas.filter((f) => diaDeFecha(f) === dia);
+            const claves = new Set();
+            delDia.forEach((f) => {
+                Object.keys(estado.original[f] || {}).forEach((k) => claves.add(k));
+                Object.keys((plan.porFecha[f] || {}).tareas || {}).forEach((id) => claves.add(`${id}|${dia}`));
+            });
+            claves.forEach((clave) => {
+                const valores = new Set(delDia.map((f) => uidImportado(f, clave)));
+                if (valores.size > 1) estado.celdas[clave] = VARIA;
+                else if ([...valores][0]) estado.celdas[clave] = [...valores][0];
+                else delete estado.celdas[clave];
+            });
+        });
+        // Hora que muestra cada celda importada cuando no es la del set
+        [0, 1, 2, 3, 4, 5, 6].forEach((dia) => {
+            const porClave = {};
+            estado.fechas.filter((f) => diaDeFecha(f) === dia && plan.porFecha[f]).forEach((f) => {
+                Object.keys(plan.porFecha[f].horas).forEach((id) => {
+                    const clave = `${id}|${dia}`;
+                    if (!porClave[clave]) porClave[clave] = new Set();
+                    porClave[clave].add(plan.porFecha[f].horas[id]);
+                });
+            });
+            Object.keys(porClave).forEach((clave) => {
+                const valores = [...porClave[clave]];
+                if (valores.length > 1) estado.horas[clave] = VARIA;
+                else if (valores[0] !== horarioCelda(clave.split('|')[0], dia)) estado.horas[clave] = valores[0];
+            });
+        });
+        estado.cambiosSinGuardar = true;
+        estado.resumenImportacion = resumenImportacion(plan);
+        return plan;
+    }
+
+    // ---------- pestaña Horario ----------
+    // Gestores en filas y lunes a domingo en columnas, por semana. Cada celda: turno y teletrabajo.
+    // Los días que ya pasaron no se modifican. Se guarda en horarioSemanal y alimenta Horario y Teletrabajo.
+    let secuenciaHorario = 0;
+    let temporizadorHorario = null;
+
+    function copiaProfunda(o) { return JSON.parse(JSON.stringify(o || {})); }
+
+    async function cargarHorarioTab(desde, hasta) {
+        const turnoCarga = ++secuenciaHorario;
+        const lunesIni = lunesDe(desde);
+        const domingoFin = sumarDias(lunesDe(hasta), 6);
+        const semanas = [];
+        for (let l = lunesIni; l <= domingoFin && semanas.length < MAX_SEMANAS_HORARIO; l = sumarDias(l, 7)) semanas.push(l);
+        const fin = sumarDias(semanas[semanas.length - 1], 6);
+        const [semanal, legado] = await Promise.all([
+            leerHorarioSemanal(lunesIni, fin),
+            Promise.all(estado.uidsGestores.map(async (uid) => {
+                const s = await database.ref(`teleworkAssignments/${uid}`).orderByKey().startAt(lunesIni).endAt(fin).once('value');
+                return [uid, s.val() || {}];
+            })),
+        ]);
+        const original = {};
+        const legadoTele = {};
+        semanas.forEach((l) => {
+            original[l] = {};
+            const doc = semanal[l] || {};
+            Object.keys(doc).forEach((uid) => {
+                if (!doc[uid]) return;
+                original[l][uid] = { nombre: doc[uid].nombre || estado.nombres[uid] || uid, dias: copiaProfunda(doc[uid].dias) };
+            });
+        });
+        legado.forEach(([uid, dias]) => Object.keys(dias).forEach((f) => {
+            if (dias[f] !== true) return;
+            const l = lunesDe(f);
+            if (!original[l]) return;
+            if (!legadoTele[f]) legadoTele[f] = {};
+            legadoTele[f][uid] = true;
+            if (!original[l][uid]) original[l][uid] = { nombre: estado.nombres[uid] || uid, dias: {} };
+            const d = original[l][uid].dias[f] || (original[l][uid].dias[f] = {});
+            d.tele = true;
+        }));
+        if (turnoCarga !== secuenciaHorario) return false;
+        estado.hz = { desde: lunesIni, hasta: fin, semanas, original, actual: copiaProfunda(original), legadoTele, cambios: false, resumen: '' };
+        return true;
+    }
+
+    function filasGestoresHorario(lunes) {
+        const doc = estado.hz.actual[lunes] || {};
+        const uids = new Set([...estado.gestores.map((g) => g.uid), ...Object.keys(doc)]);
+        return [...uids].map((uid) => ({ uid, nombre: (doc[uid] && doc[uid].nombre) || estado.nombres[uid] || uid }))
+            .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    }
+
+    function diaHorario(lunes, uid, fecha) {
+        const doc = estado.hz.actual[lunes] && estado.hz.actual[lunes][uid];
+        return (doc && doc.dias && doc.dias[fecha]) || {};
+    }
+
+    function fijarDiaHorario(lunes, uid, fecha, cambios) {
+        const sem = estado.hz.actual[lunes] || (estado.hz.actual[lunes] = {});
+        const doc = sem[uid] || (sem[uid] = { nombre: estado.nombres[uid] || uid, dias: {} });
+        if (!doc.dias) doc.dias = {};
+        const d = Object.assign({}, doc.dias[fecha] || {}, cambios);
+        Object.keys(d).forEach((k) => { if (d[k] === undefined || d[k] === null || d[k] === '' || d[k] === false) delete d[k]; });
+        if (Object.keys(d).length) doc.dias[fecha] = d; else delete doc.dias[fecha];
+        estado.hz.cambios = true;
+    }
+
+    // Diferencias con lo cargado, listas para guardar
+    function cambiosHorario() {
+        const updates = {};
+        const hoy = fechaLocal(new Date());
+        estado.hz.semanas.forEach((lunes) => {
+            const uids = new Set([...Object.keys(estado.hz.original[lunes] || {}), ...Object.keys(estado.hz.actual[lunes] || {})]);
+            uids.forEach((uid) => {
+                if (!RE_UID.test(uid)) return;
+                const base = `horarioSemanal/${lunes}/${uid}`;
+                let escribeNombre = false;
+                for (let i = 0; i < 7; i++) {
+                    const f = sumarDias(lunes, i);
+                    if (f < hoy) continue;
+                    const antes = ((estado.hz.original[lunes] || {})[uid] || { dias: {} }).dias[f] || {};
+                    const ahora = diaHorario(lunes, uid, f);
+                    if ((antes.turno || '') === (ahora.turno || '') && !!antes.tele === !!ahora.tele) continue;
+                    if (ahora.turno && !turnoValido(ahora.turno)) throw new Error(`Turno no válido para ${estado.nombres[uid] || uid} el ${textoCorto(f)}.`);
+                    const dia = {};
+                    if (ahora.turno) dia.turno = ahora.turno;
+                    if (ahora.tele) dia.tele = true;
+                    updates[`${base}/dias/${f}`] = Object.keys(dia).length ? dia : null;
+                    if (Object.keys(dia).length) escribeNombre = true;
+                    if (!ahora.tele && (estado.hz.legadoTele[f] || {})[uid]) updates[`teleworkAssignments/${uid}/${f}`] = null;
+                }
+                if (escribeNombre) updates[`${base}/nombre`] = texto(((estado.hz.actual[lunes] || {})[uid] || {}).nombre || estado.nombres[uid] || uid, 120);
+            });
+        });
+        return updates;
+    }
+
+    async function guardarHorario() {
+        const updates = cambiosHorario();
+        if (Object.keys(updates).length) await database.ref().update(updates);
+        cacheSemanas = null;
+        return Object.keys(updates).length;
+    }
+
+    // Importar el Horario en Excel (mismo formato: bloques semanales con fila de fechas, fila de días y una fila
+    // por gestor) para las semanas seleccionadas. Valida que todas las fechas estén y no se repitan.
+    function importarHorarioDesdeHojas(hojas) {
+        const turnos = {};
+        const origen = {};
+        const repetidas = new Set();
+        hojas.forEach(({ nombre, filas }) => {
+            for (let i = 0; i < filas.length; i++) {
+                if (!esFilaDeFechas(filas, i)) continue;
+                (filas[i] || []).forEach((v, c) => {
+                    const f = c > 0 ? fechaDeCeldaHorario(v) : null;
+                    if (!f) return;
+                    if (origen[f] && origen[f] !== `${nombre}#${i}`) repetidas.add(textoCorto(f));
+                    origen[f] = `${nombre}#${i}`;
+                });
+            }
+            const t = turnosPorFecha(filas);
+            Object.keys(t).forEach((f) => { turnos[f] = t[f]; });
+        });
+        if (repetidas.size) throw new Error(`Hay fechas repetidas en el Horario: ${[...repetidas].join(', ')}. Cada fecha debe estar una sola vez.`);
+        const fechas = fechasDelRango(estado.hz.desde, estado.hz.hasta);
+        const faltantes = fechas.filter((f) => !turnos[f]);
+        if (faltantes.length) throw new Error(`Hay fechas sin cubrir en el rango seleccionado: ${faltantes.map(textoCorto).join(', ')}.`);
+        const hoy = fechaLocal(new Date());
+        const sinGestor = new Set();
+        const invalidos = new Set();
+        const conHorario = new Set();
+        let total = 0;
+        fechas.filter((f) => f >= hoy).forEach((f) => {
+            turnos[f].forEach((entrada) => {
+                let candidatos = estado.gestores.filter((g) => gestorCoincide(entrada.nombre, g.name));
+                if (candidatos.length > 1) {
+                    const primero = normalizar(entrada.nombre).split(' ')[0];
+                    const exactos = candidatos.filter((g) => normalizar(g.name).split(' ')[0] === primero);
+                    if (exactos.length === 1) candidatos = exactos;
+                }
+                if (candidatos.length !== 1) { sinGestor.add(entrada.nombre); return; }
+                const turno = turnoDesdeTexto(entrada.texto);
+                if (!turno) { invalidos.add(`${entrada.nombre} el ${textoCorto(f)} («${entrada.texto}»)`); return; }
+                fijarDiaHorario(lunesDe(f), candidatos[0].uid, f, { turno });
+                conHorario.add(candidatos[0].uid);
+                total++;
+            });
+        });
+        const faltan = estado.gestores.filter((g) => !conHorario.has(g.uid)).map((g) => g.name);
+        const partes = [`<b>Horario importado:</b> ${total} turnos del ${esc(estado.hz.desde)} al ${esc(estado.hz.hasta)}. Revisa la tabla y pulsa <b>Guardar</b>; hasta entonces no cambia nada. Los días que ya pasaron no se modifican.`];
+        if (sinGestor.size) partes.push(`No están registrados como gestores (no se importaron): ${[...sinGestor].map(esc).join(', ')}.`);
+        if (invalidos.size) partes.push(`Turnos no reconocidos (no se importaron): ${[...invalidos].map(esc).join('; ')}.`);
+        if (faltan.length) partes.push(`Gestores que no aparecen en el archivo (quedan como estaban): ${faltan.map(esc).join(', ')}.`);
+        estado.hz.resumen = partes.map((p) => `<div style="margin: 2px 0;">${p}</div>`).join('');
+        return total;
+    }
+
+    function opcionesTurno(valor) {
+        const horarios = new Set(TURNOS_FRECUENTES);
+        Object.values(estado.sets).forEach((s) => TIPOS.forEach((t) => { const h = horarioDeSet(s, t); if (h) horarios.add(h); }));
+        const lista = [...horarios].sort((a, b) => minutos(a.split('-')[0]) - minutos(b.split('-')[0]));
+        const opciones = ['<option value="">—</option>'];
+        lista.forEach((h) => opciones.push(`<option value="${esc(h)}"${h === valor ? ' selected' : ''}>${esc(etiquetaHorario(h))}</option>`));
+        ESTADOS_TURNO.forEach((e) => opciones.push(`<option value="${esc(e)}"${e === valor ? ' selected' : ''}>${esc(e)}</option>`));
+        if (valor && !lista.includes(valor) && !ESTADOS_TURNO.includes(valor)) opciones.push(`<option value="${esc(valor)}" selected>${esc(etiquetaTurno(valor))}</option>`);
+        opciones.push('<option value="__otro__">Otro…</option>');
+        return opciones.join('');
+    }
+
+    function pintarHorario() {
+        const cont = document.getElementById('asigContenido');
+        if (!cont || !estado.hz) return;
+        const hoy = fechaLocal(new Date());
+        const tablas = estado.hz.semanas.map((lunes) => {
+            const dias = [0, 1, 2, 3, 4, 5, 6].map((i) => sumarDias(lunes, i));
+            const filas = filasGestoresHorario(lunes).map((g) => `<tr style="border-bottom: 1px solid var(--glass-border);">
+                <td style="padding: 6px 8px; font-weight: 600; white-space: nowrap;">${esc(g.nombre)}</td>
+                ${dias.map((f) => {
+                    const d = diaHorario(lunes, g.uid, f);
+                    const pasado = f < hoy;
+                    const clave = `${lunes}|${g.uid}|${f}`;
+                    return `<td style="padding: 4px 6px; text-align: center;">
+                        <select class="modern-input" data-hz="${esc(clave)}" style="min-width: 110px; font-size: 12px;"${pasado ? ' disabled title="Este día ya pasó"' : ''}>${opcionesTurno(d.turno || '')}</select>
+                        <label style="display: block; font-size: 11px; color: var(--text-secondary); margin-top: 2px;" title="Teletrabajo">
+                            <input type="checkbox" data-hz-tele="${esc(clave)}"${d.tele ? ' checked' : ''}${pasado ? ' disabled' : ''}> <i class='bx bx-home'></i> Teletrabajo
+                        </label>
+                    </td>`;
+                }).join('')}
+            </tr>`).join('');
+            return `<h4 style="margin: 16px 0 6px; color: var(--accent-primary);">Semana del ${esc(textoCorto(dias[0]))} al ${esc(textoCorto(dias[6]))}</h4>
+                <div style="overflow-x: auto;"><table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                    <thead><tr style="border-bottom: 1px solid var(--glass-border);">
+                        <th style="text-align: left; padding: 8px; color: var(--accent-primary);">Gestor</th>
+                        ${dias.map((f) => `<th style="padding: 8px; color: var(--accent-primary);">${NOMBRES_DIA_LARGO[parseFecha(f).getDay()]}<br><small style="font-weight: normal; color: var(--text-secondary);">${esc(textoCorto(f))}</small></th>`).join('')}
+                    </tr></thead>
+                    <tbody>${filas || '<tr><td colspan="8" style="padding: 12px; color: var(--text-secondary);">No hay gestores aprobados.</td></tr>'}</tbody>
+                </table></div>`;
+        }).join('');
+        cont.innerHTML = `
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px;">
+                <label style="color: var(--text-secondary); font-size: 13px;">Desde
+                    <input type="date" id="hzDesde" class="modern-input" value="${esc(estado.hz.desde)}" style="margin-left: 6px;">
+                </label>
+                <label style="color: var(--text-secondary); font-size: 13px;">Hasta
+                    <input type="date" id="hzHasta" class="modern-input" value="${esc(estado.hz.hasta)}" style="margin-left: 6px;">
+                </label>
+                <label class="btn btn-outline" style="cursor: pointer; margin-left: auto;" title="Cargar el Horario en Excel para las semanas seleccionadas">
+                    <i class='bx bx-upload'></i> Importar horario
+                    <input type="file" id="hzImportar" accept=".xlsx,.xls" style="display: none;">
+                </label>
+                <button class="btn btn-primary" id="hzGuardar"><i class='bx bx-save'></i> Guardar</button>
+            </div>
+            <p style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">Semanas completas de lunes a domingo (hasta ${MAX_SEMANAS_HORARIO}). Los días que ya pasaron no se modifican. <span id="hzPendiente" style="color: var(--warning, #F59E0B);">${estado.hz.cambios ? 'Cambios sin guardar.' : ''}</span></p>
+            ${estado.hz.resumen ? `<div id="hzImportInfo" style="font-size: 12px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--glass-border); border-radius: 8px; color: var(--text-secondary);">${estado.hz.resumen}</div>` : ''}
+            ${tablas}`;
+
+        const marcar = () => {
+            estado.hz.cambios = true;
+            const p = document.getElementById('hzPendiente');
+            if (p) p.textContent = 'Cambios sin guardar.';
+        };
+        cont.querySelectorAll('select[data-hz]').forEach((sel) => sel.addEventListener('change', () => {
+            const [lunes, uid, f] = sel.dataset.hz.split('|');
+            let valor = sel.value;
+            if (valor === '__otro__') {
+                const escrito = typeof prompt === 'function' ? prompt('Escribe el horario (por ejemplo 9am - 6pm, o 8am - 12pm / 2pm - 6pm) o un estado (por ejemplo Capacitación):', '') : null;
+                valor = escrito === null ? null : turnoDesdeTexto(escrito);
+                if (escrito !== null && !valor) aviso('Ese horario o estado no es válido.', 'error');
+                if (!valor) { sel.value = diaHorario(lunes, uid, f).turno || ''; return; }
+            }
+            fijarDiaHorario(lunes, uid, f, { turno: valor || null });
+            if (sel.value === '__otro__') pintarHorario(); else marcar();
+        }));
+        cont.querySelectorAll('input[data-hz-tele]').forEach((c) => c.addEventListener('change', () => {
+            const [lunes, uid, f] = c.dataset.hzTele.split('|');
+            fijarDiaHorario(lunes, uid, f, { tele: c.checked || null });
+            marcar();
+        }));
+
+        const recargar = async () => {
+            clearTimeout(temporizadorHorario);
+            const desde = document.getElementById('hzDesde').value;
+            const hasta = document.getElementById('hzHasta').value;
+            if (!RE_FECHA.test(desde) || !RE_FECHA.test(hasta) || hasta < desde) { aviso('Revisa las fechas: la final debe ser igual o posterior a la inicial.', 'error'); return; }
+            if (estado.hz.cambios && !confirm('Hay cambios sin guardar en el Horario. ¿Cargar las nuevas fechas sin guardar?')) { pintarHorario(); return; }
+            try {
+                if (await cargarHorarioTab(desde, hasta)) { pintarHorario(); aviso(''); }
+            } catch (e) { console.error(e); aviso('No se pudo cargar el Horario de esas fechas.', 'error'); }
+        };
+        ['hzDesde', 'hzHasta'].forEach((id) => document.getElementById(id).addEventListener('change', () => {
+            clearTimeout(temporizadorHorario);
+            temporizadorHorario = setTimeout(recargar, 400);
+        }));
+
+        const inputImportar = document.getElementById('hzImportar');
+        inputImportar.addEventListener('change', async () => {
+            const archivo = inputImportar.files && inputImportar.files[0];
+            inputImportar.value = '';
+            if (!archivo) return;
+            try {
+                aviso('Leyendo el horario...');
+                const hojas = await leerArchivoExcel(archivo);
+                if (estado.hz.cambios && !confirm('Hay cambios sin guardar en el Horario. ¿Importar el archivo y descartarlos?')) { aviso(''); return; }
+                if (estado.hz.cambios) estado.hz.actual = copiaProfunda(estado.hz.original);
+                const respaldo = copiaProfunda(estado.hz.actual);
+                try {
+                    importarHorarioDesdeHojas(hojas);
+                } catch (e) {
+                    estado.hz.actual = respaldo;
+                    throw e;
+                }
+                pintarHorario();
+                aviso('Horario cargado en la tabla. Revisa y pulsa Guardar para aplicarlo.', 'ok');
+            } catch (e) {
+                console.error(e);
+                aviso(e && e.message && e.message.length < 700 ? e.message : 'No se pudo leer el archivo.', 'error');
+            }
+        });
+
+        document.getElementById('hzGuardar').addEventListener('click', async () => {
+            try {
+                const n = await guardarHorario();
+                await cargarHorarioTab(estado.hz.desde, estado.hz.hasta);
+                pintarHorario();
+                aviso(n ? `Horario guardado (${n} ${n === 1 ? 'cambio' : 'cambios'}).` : 'No había cambios para guardar.', 'ok');
+            } catch (e) {
+                console.error(e);
+                aviso(e && /no válido/.test(e.message) ? e.message : 'No se pudo guardar el Horario. Verifica tus permisos e inténtalo de nuevo.', 'error');
+            }
+        });
+    }
+
     // ---------- vista ----------
     function aviso(mensaje, tipo) {
         const el = document.getElementById('asigAviso');
@@ -905,7 +1753,7 @@
             vista.innerHTML = '<p style="color: var(--text-secondary);">Este módulo es solo para Supervisores y Administradores.</p>';
             return;
         }
-        const pestanas = [['programar', 'Asignar tareas'], ['catalogo', 'Sets y tareas']];
+        const pestanas = [['programar', 'Asignar tareas'], ['horario', 'Horario'], ['catalogo', 'Sets y tareas']];
         vista.innerHTML = `
             <h2 class="panel-title" style="margin-bottom: 15px; color: var(--accent-primary);"><i class='bx bx-task'></i> Asignación de Tareas</h2>
             <div style="display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap;">
@@ -914,8 +1762,9 @@
             <div id="asigAviso" style="min-height: 20px; margin-bottom: 10px; font-size: 13px;"></div>
             <div id="asigContenido" class="glass-panel" style="padding: 20px;">Cargando...</div>`;
         vista.querySelectorAll('[data-pestana]').forEach((b) => b.addEventListener('click', () => {
-            if (estado.cambiosSinGuardar && b.dataset.pestana !== estado.pestana &&
-                !confirm('Hay cambios sin guardar en la asignación. ¿Salir sin guardar?')) return;
+            const sinGuardar = (estado.pestana === 'programar' && estado.cambiosSinGuardar) || (estado.pestana === 'horario' && estado.hz && estado.hz.cambios);
+            if (sinGuardar && b.dataset.pestana !== estado.pestana &&
+                !confirm('Hay cambios sin guardar en esta pestaña. Se conservan mientras no recargues la página. ¿Cambiar de pestaña?')) return;
             estado.pestana = b.dataset.pestana;
             renderAsignacionModule();
         }));
@@ -941,6 +1790,14 @@
                 }
                 if (!estado.cambiosSinGuardar) await cargarRango(estado.desde, estado.hasta);
                 pintarProgramar();
+            } else if (estado.pestana === 'horario') {
+                if (!estado.hz) {
+                    const lunes = lunesDe(fechaLocal(new Date()));
+                    await cargarHorarioTab(lunes, sumarDias(lunes, 6));
+                } else if (!estado.hz.cambios) {
+                    await cargarHorarioTab(estado.hz.desde, estado.hz.hasta);
+                }
+                pintarHorario();
             } else {
                 pintarCatalogo();
             }
@@ -1096,7 +1953,11 @@
                 </label>
                 <button class="btn btn-outline" id="asigCargar"><i class='bx bx-refresh'></i> Cargar</button>
                 <input type="text" id="asigFiltro" class="modern-input" placeholder="Filtrar por tarea o set..." value="${esc(estado.filtro)}" maxlength="60">
-                <details id="asigDescargas" style="margin-left: auto; position: relative;">
+                <label class="btn btn-outline" style="cursor: pointer; margin-left: auto;" title="Cargar el Cronograma en Excel para las fechas seleccionadas en Desde y Hasta">
+                    <i class='bx bx-upload'></i> Importar cronograma
+                    <input type="file" id="asigImportar" accept=".xlsx,.xls" style="display: none;">
+                </label>
+                <details id="asigDescargas" style="position: relative;">
                     <summary class="btn btn-outline" style="list-style: none; cursor: pointer;"><i class='bx bx-download'></i> Descargar</summary>
                     <div style="position: absolute; right: 0; z-index: 5; background: var(--bg-panel); border: 1px solid var(--glass-border); border-radius: 8px; padding: 12px; width: 320px; box-shadow: 0 8px 20px rgba(0,0,0,0.2);">
                         <button class="btn btn-outline" id="descCronograma" style="width: 100%; margin-bottom: 10px;">Cronograma asignado (${esc(estado.desde)} al ${esc(estado.hasta)})</button>
@@ -1113,6 +1974,7 @@
                 <button class="btn btn-primary" id="asigGuardar"${estado.rangoPendiente ? ' disabled' : ''}><i class='bx bx-save'></i> Guardar</button>
             </div>
             <p id="asigRango" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">${esc(estado.rangoPendiente ? 'Cargando las fechas elegidas...' : textoRango())} <span id="asigPendiente" style="color: var(--warning, #F59E0B);">${estado.cambiosSinGuardar ? 'Cambios sin guardar.' : ''}</span></p>
+            ${estado.resumenImportacion ? `<div id="asigImportInfo" style="font-size: 12px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--glass-border); border-radius: 8px; color: var(--text-secondary);">${estado.resumenImportacion}</div>` : ''}
             <div id="asigResumen" style="margin-bottom: 8px;">${resumenHTML()}</div>
             <div style="margin-bottom: 12px; font-size: 12px; color: var(--text-secondary);">Teletrabajo en los días del rango: ${tele || 'no hay gestores aprobados.'}</div>
             ${sinTareas
@@ -1225,6 +2087,23 @@
         }));
         document.getElementById('asigCargar').addEventListener('click', () => cargarFechasElegidas(false));
 
+        const inputImportar = document.getElementById('asigImportar');
+        inputImportar.addEventListener('change', async () => {
+            const archivo = inputImportar.files && inputImportar.files[0];
+            inputImportar.value = '';
+            if (!archivo) return;
+            try {
+                aviso('Leyendo el cronograma...');
+                const plan = await importarCronograma(await leerArchivoExcel(archivo));
+                if (!plan) { aviso(''); return; }
+                pintarProgramar();
+                aviso('Cronograma cargado en la tabla. Revisa y pulsa Guardar para aplicarlo.', 'ok');
+            } catch (e) {
+                console.error(e);
+                aviso(e && e.message && e.message.length < 700 ? e.message : 'No se pudo leer el archivo.', 'error');
+            }
+        });
+
         const selFiltroSet = document.getElementById('asigFiltroSet');
         if (selFiltroSet) selFiltroSet.addEventListener('change', () => {
             estado.filtroSet = estado.sets[selFiltroSet.value] ? selFiltroSet.value : '';
@@ -1242,6 +2121,12 @@
             if (estado.fechas.length === 0) { aviso('No hay días en el rango para guardar.', 'error'); return; }
             if (estado.fechas.length > 1 && estado.cambiosSinGuardar &&
                 !confirm(`Se guardará la asignación del ${estado.desde} al ${estado.hasta} (${estado.fechas.length} días). ¿Continuar?`)) return;
+            // Cambios hechos a mano (por ejemplo, cubrir a alguien en el turno): se avisa si no coinciden con el Horario
+            if (estado.cambiosSinGuardar) {
+                const turnos = await leerTurnos(estado.desde, estado.hasta).catch(() => null);
+                const problemas = turnos ? diferenciasConHorario(turnos, new Date()) : [];
+                if (problemas.length && !confirm(`La asignación no coincide con el Horario: ${listaCorta(problemas)}.\n\n¿Guardar de todos modos?`)) return;
+            }
             try {
                 const cambios = await guardarRango();
                 await cargarRango(estado.desde, estado.hasta);
@@ -1249,7 +2134,7 @@
                 aviso(cambios ? `Asignación guardada (${cambios} ${cambios === 1 ? 'cambio' : 'cambios'}).` : 'No había cambios para guardar.', 'ok');
             } catch (e) {
                 console.error(e);
-                aviso('No se pudo guardar. Verifica tus permisos e inténtalo de nuevo.', 'error');
+                aviso(e && /Otra persona/.test(e.message) ? e.message : 'No se pudo guardar. Verifica tus permisos e inténtalo de nuevo.', 'error');
             }
         });
 
@@ -1585,5 +2470,8 @@
         estado, VARIA, fechaLocal, fechasDelRango, entradaCatalogo, turnoFinalizado, normalizar, codigoSet,
         etiquetaHorario, etiquetaSet, tipoDeFecha, cruzaMedianoche, finDeTurno, filasHistorial, limpiarHistorialAnterior,
         fechaLimiteHistorial, cambiarHorariosSet, lunesDe, horarioDesdeExcel, planImportacion, importarTareasExcel, cargarRango,
+        rangoDeHoja, bloquesDeHoja, planCronograma, importarCronograma, gestorCoincide, tareasCoinciden,
+        turnosPorFecha, diferenciasConHorario, horariosDeTexto, olvidarHorario, horasDesdeHorario,
+        turnoDesdeTexto, turnoValido, cargarHorarioTab, importarHorarioDesdeHojas, cambiosHorario, leerTurnos,
     };
 })();
