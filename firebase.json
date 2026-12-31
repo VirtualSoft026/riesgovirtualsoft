@@ -32,7 +32,10 @@
       "pruebas-local-documentos/**",
       "**/*_seed.json",
       "emulator_data/**",
-      "**/*-debug.log"
+      "**/*-debug.log",
+      "netlify.toml",
+      "tools/**",
+      "_site/**"
     ],
     "headers": [
       {
