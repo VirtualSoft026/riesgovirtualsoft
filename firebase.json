@@ -22,7 +22,20 @@
       "**/temp_*",
       "**/dump_*",
       "**/scratch/**",
-      "**/tests/**"
+      "**/tests/**",
+      "**/*.md",
+      "**/*.docx",
+      "**/*.diff",
+      "**/*.patch",
+      "docs/**",
+      "release-docs/**",
+      "pruebas-local-documentos/**",
+      "**/*_seed.json",
+      "emulator_data/**",
+      "**/*-debug.log",
+      "netlify.toml",
+      "tools/**",
+      "_site/**"
     ],
     "headers": [
       {

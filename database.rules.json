@@ -140,14 +140,70 @@
         ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && !data.exists() && newData.exists() && newData.child('uid').val() === auth.uid"
       }
     },
+    "taskSets": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true",
+      "$setId": {
+        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || (root.child('users').child(auth.uid).child('role').val() === 'Supervisor' && newData.exists()))",
+        ".validate": "$setId.matches(/^[a-z0-9-]{1,40}$/) && newData.hasChildren(['nombre']) && (newData.child('habil').exists() || newData.child('sabado').exists() || newData.child('domingo').exists())",
+        "nombre": {
+          ".validate": "newData.isString() && newData.val().length <= 60 && newData.val().length > 0"
+        },
+        "habil": {
+          ".validate": "newData.isString() && newData.val().matches(/^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/)"
+        },
+        "sabado": {
+          ".validate": "newData.isString() && newData.val().matches(/^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/)"
+        },
+        "domingo": {
+          ".validate": "newData.isString() && newData.val().matches(/^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/)"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
     "taskCatalog": {
       ".read": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true",
-      ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && root.child('users').child(auth.uid).child('role').val() === 'Admin'"
+      "$taskId": {
+        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || (root.child('users').child(auth.uid).child('role').val() === 'Supervisor' && newData.exists()))",
+        ".validate": "$taskId.matches(/^[0-9]{1,4}$/) && newData.hasChildren(['setId', 'tarea']) && newData.parent().parent().child('taskSets').child(newData.child('setId').val()).exists()",
+        "setId": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9-]{1,40}$/)"
+        },
+        "tarea": {
+          ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length > 0"
+        },
+        "detalle": {
+          ".validate": "newData.isString() && newData.val().length <= 2000"
+        },
+        "dia": {
+          ".validate": "newData.isString() && newData.val().length <= 60"
+        },
+        "instrucciones": {
+          ".validate": "newData.isString() && newData.val().length <= 4000"
+        },
+        "documento": {
+          ".validate": "newData.isString() && newData.val().length <= 200"
+        },
+        "activa": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     },
     "taskAssignments": {
       "$uid": {
         ".read": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (auth.uid === $uid || root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')",
-        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')"
+        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')",
+        ".validate": "newData.hasChildren()",
+        "$fecha": {
+          ".validate": "$fecha.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && newData.hasChildren() && root.child('users').child($uid).child('role').val() === 'Gestor'",
+          "$taskId": {
+            ".validate": "$taskId.matches(/^[0-9]{1,4}$/) && newData.isString() && newData.val().matches(/^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/) && newData.parent().parent().parent().parent().child('taskCatalog').child($taskId).exists()"
+          }
+        }
       }
     },
     "scheduleAssignments": {
@@ -159,7 +215,11 @@
     "teleworkAssignments": {
       "$uid": {
         ".read": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (auth.uid === $uid || root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')",
-        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && root.child('users').child(auth.uid).child('role').val() === 'Admin'"
+        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')",
+        ".validate": "newData.hasChildren()",
+        "$fecha": {
+          ".validate": "$fecha.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && newData.val() === true && root.child('users').child($uid).child('role').val() === 'Gestor'"
+        }
       }
     },
     "taskProgress": {
@@ -170,6 +230,25 @@
             ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && auth.uid === $uid && root.child('taskAssignments').child(auth.uid).child($date).exists()",
             ".validate": "newData.hasChildren(['status']) && (newData.child('status').val() === 'pending' || newData.child('status').val() === 'in_progress' || newData.child('status').val() === 'done') && !newData.hasChild('uid') && !newData.hasChild('setId') && !newData.hasChild('taskId')"
           }
+        }
+      }
+    },
+    "documentos_recursos": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true",
+      "$doc_id": {
+        ".write": "auth != null && root.child('users').child(auth.uid).child('approved').val() === true && (root.child('users').child(auth.uid).child('role').val() === 'Admin' || root.child('users').child(auth.uid).child('role').val() === 'Supervisor')",
+        ".validate": "newData.hasChildren(['nombre', 'url', 'categoria']) && newData.child('nombre').isString() && newData.child('url').isString() && newData.child('categoria').isString() && newData.child('url').val().matches(/^(https:\\/\\/(virtualsoftserv\\.sharepoint\\.com|drive\\.google\\.com)\\/|Procesos\\/)/)",
+        "nombre": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200"
+        },
+        "url": {
+          ".validate": "newData.isString() && newData.val().length <= 500"
+        },
+        "categoria": {
+          ".validate": "newData.val() === 'proceso' || newData.val() === 'manual'"
+        },
+        "$other": {
+          ".validate": false
         }
       }
     }

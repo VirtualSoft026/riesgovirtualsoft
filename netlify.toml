@@ -1,0 +1,24 @@
+# Netlify publica solo la carpeta _site, armada con la lista de archivos permitidos
+# (tools/publicar_sitio.mjs, la misma lista de GitHub Pages). Sin este archivo, Netlify
+# publicaba el repositorio completo: Excel con datos de personas, documentos internos y scripts.
+
+[build]
+  command = "node tools/publicar_sitio.mjs"
+  publish = "_site"
+
+# Las vistas previas de los PR y de otras ramas no llevan Excel ni JSON de datos:
+# sus URLs son públicas y fáciles de adivinar (deploy-preview-N).
+[context.deploy-preview]
+  command = "node tools/publicar_sitio.mjs --sin-datos"
+
+[context.branch-deploy]
+  command = "node tools/publicar_sitio.mjs --sin-datos"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Cache-Control = "no-cache, no-store, must-revalidate"

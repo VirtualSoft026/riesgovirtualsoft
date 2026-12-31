@@ -103,6 +103,7 @@ jobs:
               "Procesos/Manual_Usuario_Penka.html",
               "Retiros/retiros_data.json",
               "js/tiempos.js",
+              "js/asignacion.js",
               "Tareas Riesgo/Tareas de Riesgo.xlsx",
               "Cronograma de Tareas/Cronograma Mayo.xlsx",
               "Cronograma de Tareas/Cronograma Junio.xlsx",
@@ -170,6 +171,7 @@ jobs:
             echo
             sha256sum \
               _site/app.js \
+              _site/js/asignacion.js \
               "_site/Tareas Riesgo/Tareas de Riesgo.xlsx" \
               "_site/Cronograma de Tareas/Cronograma Mayo.xlsx" \
               "_site/Cronograma de Tareas/Cronograma Junio.xlsx" \

@@ -1129,6 +1129,14 @@ function getCronogramaColumnsForToday(targetDate, shiftText, rows = []) {
 
 let globalCronogramaData = null;
 async function preloadCronograma() {
+    if (typeof window.precargarAsignacionesHoy === 'function') {
+        window.precargarAsignacionesHoy().then(() => {
+            const vista = document.getElementById('view-monitoreo');
+            if (vista && vista.style.display !== 'none' && typeof renderActiveSessionsDashboard === 'function') {
+                renderActiveSessionsDashboard();
+            }
+        }).catch(err => console.warn("No se pudieron cargar las asignaciones del módulo:", err));
+    }
     try {
         const today = new Date();
         const rows = await fetchCronogramaRowsForDate(today);
@@ -1148,6 +1156,11 @@ async function preloadCronograma() {
 }
 
 function getAssignedTasksForGestor(gestorName, shiftText) {
+    // Asignaciones del módulo (base de datos) tienen prioridad sobre el Excel
+    if (typeof window.tareasAsignadasHoyDesdeModulo === 'function') {
+        const desdeModulo = window.tareasAsignadasHoyDesdeModulo(gestorName);
+        if (desdeModulo) return desdeModulo;
+    }
     if (!globalCronogramaData) return [];
     let assignments = [];
     const today = new Date();
@@ -1230,66 +1243,6 @@ async function loadCronogramaAssignments(gestorName, gestorShift) {
     }
 }
 
-function getScheduledGestoresCountForShift(shiftName, targetDate = new Date()) {
-    if (!globalScheduleRows || !globalScheduleBlocks || globalScheduleBlocks.length === 0) {
-        return 0;
-    }
-    
-    let targetBlock = null;
-    let targetColIndex = -1;
-    
-    for (let block of globalScheduleBlocks) {
-        const dateRow = globalScheduleRows[block.startRow];
-        for (let c = 1; c < dateRow.length; c++) {
-            const serial = dateRow[c];
-            if (serial && !isNaN(serial)) {
-                const cellDate = excelToJSDate(serial);
-                if (cellDate && isSameDate(cellDate, targetDate)) {
-                    targetBlock = block;
-                    targetColIndex = c;
-                    break;
-                }
-            }
-        }
-        if (targetBlock) break;
-    }
-    
-    if (!targetBlock) {
-        targetBlock = globalScheduleBlocks[globalScheduleBlocks.length - 1];
-        const dayNames = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-        const dayRow = globalScheduleRows[targetBlock.startRow + 1];
-        const targetDayName = dayNames[targetDate.getDay()];
-        
-        for (let c = 1; c < dayRow.length; c++) {
-            const dayName = String(dayRow[c] || '').trim();
-            if (normalizeName(dayName) === normalizeName(targetDayName)) {
-                targetColIndex = c;
-                break;
-            }
-        }
-        
-        if (targetColIndex === -1) {
-            let jsDay = targetDate.getDay();
-            targetColIndex = jsDay === 0 ? 7 : jsDay;
-        }
-    }
-    
-    let count = 0;
-    const blockStartRow = targetBlock.startRow;
-    for (let rIdx = blockStartRow + 2; rIdx < globalScheduleRows.length; rIdx++) {
-        const r = globalScheduleRows[rIdx];
-        if (!r || !r[0] || String(r[0]).trim() === '' || String(r[0]).trim().toUpperCase() === 'GESTOR') break;
-        
-        const rawShift = r[targetColIndex] || 'Descansa';
-        const category = getShiftCategory(rawShift);
-        if (category === shiftName) {
-            count++;
-        }
-    }
-    
-    return count;
-}
-
 function getShiftForDate(rows, allScheduleBlocks, gestorName, date) {
     if (!rows || rows.length === 0 || !allScheduleBlocks || allScheduleBlocks.length === 0) {
         return 'Por Asignar';
@@ -1356,68 +1309,75 @@ function getShiftForDate(rows, allScheduleBlocks, gestorName, date) {
     return 'Por Asignar';
 }
 
-// Mapeo de URLs para documentos (especialmente videos pesados alojados en Google Drive)
-const privateGitHubDocs = {
-  "Guia Jira EGT - Proveedor de Casino.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAN4F3bHU1fQLV0q-zHiZ22AcaHMxxApoL7T_v7J1fTfyU?e=msaPhD",
-  "Instructivo de revisión de apuestas casino.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBT22sCsCFoSrDaHICIE_jUAQkwPAlWa95cRhmfLg5NZKk?e=Yjefmv",
-  "Instructivo de validación de GGR Casino.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQC9f9dYEt34R5f5BLByfk8XAW_uh5HCp_bJtGB4DZuzH1Y?e=L129fJ",
-  "Política Procedimiento De Aprobación De Retiros.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAjduRbo354QpPt31hDdN9JAV9cAFx6qkUnBsMrHYeWCUc?e=RJJPL2",
-  "Procedimiento Identificación de jineteo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQDdYAxEsIcUQqqWqeAtKR6vAYZCZQ8MXbqucdD8XrOI-JE?e=jKPgfn",
-  "Proceso de Eliminación de Cuentas - Implementaciones.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCze6QyWcLeQbn1MW1j3x5JAUHJR7xeCOeTN_yzRmlpIUM?e=Bj0q6J",
-  "VALIDACIÓN DE ABUSO DE BONOS EN CAMPAÑAS DE CRM.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBXyVYcZWtpQ629oDe6j-BiASex_YNScrA6kyA_F0Xx5ps?e=gV7kcP",
-  "Guia Diligenciamiento Abuso de Bono.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQA4jEc8oq5uTotdWWDCHzLMAYqCgVr8MWsVs_IspzNN2pY?e=3LGXBT",
-  "Guia de uso gestor destagueo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBCLy9zQlWARraIAbh3uGB4AesP7z9ic__ngJl1kWkbE4o?e=PFdrAN",
-  "Guia Retiros Seguros Correo de Alertas.pdf":"https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCnTpRel11BT7xtoYuV_J8jARyllu9H0_TEXHJ_awnXKl4?e=W2gDNR",
-  "Guia Abuso de Bonos Correo Resumen 5.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQDn86SMRhD0TovgOaGJJBQQAUWAJUJA4kddoicwWNhTCGU?e=jLID5K",
-  "Guía Correo de alertas de ajuste de saldo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQAdzsQ6YpLiT7USrKZK95e0ASOnDlW_3hBJETmN5p8CinQ?e=G7azH5",
-  "Guia Bono Rollover Correo.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQBttGKR-z9KQKRKcGglKBGZAcJfsCbFF2Oz8z7S-gdd9Cc?e=vi6RcY"
+// Documentos y manuales: las URLs están en la base de datos (nodo documentos_recursos).
+// Solo las leen usuarios aprobados; no se guardan en este archivo.
+let documentosRecursos = null;
+let documentosPromise = null;
+
+function cargarDocumentosRecursos() {
+    if (documentosRecursos) return Promise.resolve(documentosRecursos);
+    if (!documentosPromise) {
+        documentosPromise = database.ref('documentos_recursos').once('value')
+            .then(snap => {
+                const mapa = {};
+                snap.forEach(child => {
+                    const d = child.val();
+                    if (d && d.nombre && d.url) {
+                        mapa[d.nombre] = { url: d.url, categoria: d.categoria || 'proceso' };
+                    }
+                });
+                documentosRecursos = mapa;
+                return mapa;
+            })
+            .catch(err => {
+                documentosPromise = null;
+                console.error("No se pudieron cargar los documentos:", err);
+                throw err;
+            });
+    }
+    return documentosPromise;
 }
-const documentUrls = {
-    "Revisión de Eventos Deportivos.mp4": "https://drive.google.com/file/d/1UqccsnUwTG6tgPcDYdUeLnf9XqvGzSoc/view?usp=sharing", 
-    "Revisión de Eventos.mp4": "https://drive.google.com/file/d/1SB9ePi1EOJU05hzOsxOyl7BeNvCN1hOh/view?usp=sharing",
-    "Validación SEON.mp4": "https://drive.google.com/file/d/1JFf5basGD0gmrAVIy5AlMK1DBHYgE6JC/view?usp=sharing",
-    "Guia Depositos Seguros Correo de Alertas.pdf":"https://virtualsoftserv.sharepoint.com/:b:/s/GestindeRiesgo/IQCd0xd3WoWLTLUbLTEKajPeAVCwgWjuadzVd9EVj1tJ8A0?e=4A7VDC",
-    "Socialización Abuso de Bonos.mp4":"https://drive.google.com/file/d/1Kaz3zS1bEu8vUtCUWvS8xGPA3yzjGj8c/view?usp=drive_link"
-};
 
 function getDocUrl(fileName) {
-    if (privateGitHubDocs[fileName]) {
-        return privateGitHubDocs[fileName];
-    }
-    if (fileName.endsWith('.mp4') && !documentUrls[fileName]) {
-        return "#PENDING_PRIVATE_DOCUMENT_MIGRATION";
-    }
-    if (documentUrls[fileName]) {
-        return documentUrls[fileName];
-    }
-    return "Procesos/" + fileName;
+    const d = documentosRecursos && documentosRecursos[fileName];
+    return d ? d.url : '#';
 }
 
-const privateTeamsManuals = {
-    "3oaks.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQDKFNjEjbkHRqwX17cHrcuQAca3E58JknfNg1voWyPmYlg?e=beWE2e",
-    "Airdice.pdf": "https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQAOz1vWcvgbQYTDxPDwsJj3AWV0PHfqSKOKpe9ZpXsdHXE?e=tqWW4B",
-    "Amigogaming":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQBy_TFBmiXtRIRBLM17t1GLAbpTqwvREudyaj3svco7E88?e=KhePZM",
-    "Amusnet":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQCBJoKWY5FfS7etdPZfnxzpAflSu1BD8XqdMI2_7uBIsPg?e=Xd2Gvv",
-    "Aviatrix":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQBfvgW5WaX6TII45Petp95PAa5POqG8BQzWcy9yo92KkpI?e=TWSCB42",
-    "Belatra":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQBPSE6f50toQ5-dN47fDzPOAXqhCkyx02toLxiTcics57o?e=DydGH1",
-    "Egt":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQDPREAJmsY_Roey_HAIsjnDAVboOIr8TspQEggMd_VdQkQ?e=B4xw1A",
-    "Evolution":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQDlFklX__OXRr5D7HHkhTxNAUA5QCL87QdDe3u7ngX-rUg?e=uBw53Y",
-    "Mancala":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQASeOCMQcuoR4um2ha_bUcsAVPNezVck9cXaS30gC5JYik?e=HQDduM",
-    "Manual":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQAlqJvOPdb1Q5yLeAK5hSpHAeGml7SGGGhPtHj52ExkWJA?e=D821Dz",
-    "Pariplay":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQC_VU-AHEJhRKGK8Qfw1Hh2AQSzWxI4FWDT3AYovt01TaE?e=VOJ7nx",
-    "playnGo":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQCC_qzPuTOXQqcoqika6LLrAfM9yZKteZJ0kMPAoY9e3fw?e=RZuKKd",
-    "PlaytechLive":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQBNmdba5xoAS6gdkPxkpJmdAZyiMaIgRMITPVl17kTxxNk?e=Cehg9s",
-    "Pragmatic":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQAt0TYGB8kkQ7Du3JNnd9XfAe69Mxr5Yga2S_AVlZKUsoo?e=yz932I",
-    "PragmaticplaySlot":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQBed0oHqboZRabYqQnGJMxUATLlSdPshzsD7pnAsl8JxdM?e=wIyTFp",
-    "Redrakegaming":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQCmcIAXj_tLRZKJx2dpTMyZAQP18AdXeKvHLc1PtnVBhd4?e=e6ltHs",
-    "Playson":"https://virtualsoftserv.sharepoint.com/:b:/s/ManualesProveedoresCasino/IQBhSbX5zfApSrkM8kbx40OCAczup6lOC1k9v19dyssPyfc?e=zBegXK"
-};
+function iconoDocumento(file) {
+    const f = file.toLowerCase();
+    if (f.endsWith('.mp4')) return { icon: 'bx-video', color: '#3B82F6' };
+    if (f.endsWith('.docx') || f.endsWith('.doc')) return { icon: 'bx-file-blank', color: '#2563EB' };
+    if (f.endsWith('.xlsx') || f.endsWith('.xls')) return { icon: 'bx-table', color: '#10B981' };
+    if (f.endsWith('.html')) return { icon: 'bx-globe', color: '#F59E0B' };
+    return { icon: 'bx-file-pdf', color: '#FF5A5A' };
+}
 
-function getManualUrl(fileName) {
-    if (privateTeamsManuals[fileName]) {
-        return privateTeamsManuals[fileName];
-    }
-    return "Manuales/" + fileName;
+// Pinta las tarjetas de Documentación y de Manuales según la categoría de cada documento en la base
+function renderDocsGrids() {
+    const docsGrid = document.querySelector('.docs-grid');
+    const manualesGrid = document.querySelector('.manuales-grid');
+    if (!docsGrid && !manualesGrid) return;
+    cargarDocumentosRecursos().then(mapa => {
+        const pintar = (grid, categoria) => {
+            if (!grid) return;
+            grid.innerHTML = '';
+            Object.keys(mapa).filter(n => mapa[n].categoria === categoria).sort().forEach(file => {
+                const { icon, color } = iconoDocumento(file);
+                grid.innerHTML += `
+                    <a href="${escapeHTML(getDocUrl(file))}" target="_blank" rel="noopener noreferrer" class="glass-panel" style="padding: 20px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; transition: transform 0.2s;">
+                        <i class='bx ${icon}' style="font-size: 40px; color: ${color};"></i>
+                        <span style="font-size: 14px; color: var(--text-primary); font-weight: 500;">${escapeHTML(file.replace(/\.[^/.]+$/, ""))}</span>
+                    </a>
+                `;
+            });
+        };
+        pintar(docsGrid, 'proceso');
+        pintar(manualesGrid, 'manual');
+    }).catch(() => {
+        const aviso = '<p style="color: var(--text-secondary); font-size: 13px;">No se pudieron cargar los documentos. Revisa tu sesión e inténtalo de nuevo.</p>';
+        if (docsGrid) docsGrid.innerHTML = aviso;
+        if (manualesGrid) manualesGrid.innerHTML = aviso;
+    });
 }
 
 
@@ -1463,13 +1423,22 @@ async function loadExcelTasks() {
     
     try {
         const url = encodeURI('Tareas Riesgo/Tareas de Riesgo.xlsx') + '?t=' + new Date().getTime();
-        const response = await fetch(url);
-        console.log(`XLSX_FETCH url=${url} status=${response.status}`);
-        if(!response.ok) throw new Error("Error HTTP " + response.status);
-        const arrayBuffer = await response.arrayBuffer();
-        const workbook = XLSX.read(arrayBuffer, {type: 'array'});
-        const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-        const json = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+        // El catálogo también puede venir del módulo de asignación (taskCatalog en la base),
+        // por eso un fallo al leer el Excel no detiene la carga si el módulo tiene tareas.
+        let json = [];
+        let errorCatalogoExcel = null;
+        try {
+            const response = await fetch(url);
+            console.log(`XLSX_FETCH url=${url} status=${response.status}`);
+            if(!response.ok) throw new Error("Error HTTP " + response.status);
+            const arrayBuffer = await response.arrayBuffer();
+            const workbook = XLSX.read(arrayBuffer, {type: 'array'});
+            const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+            json = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+        } catch (errExcel) {
+            errorCatalogoExcel = errExcel;
+            console.warn("No se pudo leer Tareas de Riesgo.xlsx:", errExcel);
+        }
         
         // Assign a stable ID to each master task based on its content (Set + Tarea),
         // not its row position. Un id por posición ("idx") cambia si alguien inserta,
@@ -1496,10 +1465,45 @@ async function loadExcelTasks() {
             usedMasterTaskIds.add(candidate);
             row.id = candidate;
         });
+        // Filas del Excel con su id, para el módulo de asignación (js/asignacion.js)
+        window.__filasCatalogoExcel = json;
         
         let processedRows = [];
+
+        // Tareas asignadas hoy desde el módulo de asignación (base de datos). Si existen,
+        // reemplazan al Cronograma de Tareas en Excel; si no, se usa el Excel como antes.
+        let filasDesdeModulo = null;
+        if (currentUser && currentUser.role === 'Gestor' && typeof window.filasAsignadasHoyDesdeModulo === 'function') {
+            try {
+                const uidGestor = currentUser.uid || (firebase.auth().currentUser && firebase.auth().currentUser.uid);
+                filasDesdeModulo = await window.filasAsignadasHoyDesdeModulo(uidGestor, json);
+            } catch (errModulo) {
+                console.warn("Asignaciones del módulo no disponibles; se usa el Cronograma en Excel.", errModulo);
+            }
+        }
         
-        if (currentUser && currentUser.role === 'Gestor') {
+        if (filasDesdeModulo && filasDesdeModulo.length > 0) {
+            processedRows = filasDesdeModulo.slice();
+            // Si el supervisor programa el día cuando el gestor ya trabajó tareas del Excel, esas
+            // tareas (con estado u observación guardados) siguen visibles y gestionables: no se
+            // purgan ni se borra su avance del turno.
+            const idsModulo = new Set(processedRows.map((r, i) => canonicalTaskId(r.id !== undefined ? r.id : i)));
+            Object.keys(taskStateCache || {}).forEach((cachedId) => {
+                const t = taskStateCache[cachedId];
+                if (!t || idsModulo.has(cachedId) || cachedId.startsWith('extra_')) return;
+                const conAvance = (t.status && t.status !== 'En Proceso') || (t.observation && String(t.observation).trim());
+                if (!conAvance) return;
+                const deExcel = json.find((r) => canonicalTaskId(r.id) === cachedId);
+                processedRows.push(deExcel || {
+                    'Set ': 'Tareas en curso del turno',
+                    'Tarea': t.name || cachedId,
+                    'Detalle de Tarea': '',
+                    'Horario': '',
+                    'Día': '',
+                    id: cachedId,
+                });
+            });
+        } else if (currentUser && currentUser.role === 'Gestor') {
             // Resolve today's real shift from the parsed schedule (globalScheduleRows/globalScheduleBlocks)
             // This ensures the filter uses the actual shift for today, not a stale value from localStorage
             let resolvedShift = currentUser.shift || 'Por Asignar';
@@ -1569,6 +1573,8 @@ async function loadExcelTasks() {
             processedRows = json;
         }
         
+        if (errorCatalogoExcel && processedRows.length === 0) throw errorCatalogoExcel;
+
         // Transform the data, group by Set
         const tasksBySet = {};
         allTasks = []; // Clear global allTasks
@@ -1800,13 +1806,26 @@ function aIsoLocal(d) {
 async function loadSchedule() {
     try {
         const url = encodeURI('Horario/Horario 2026.xlsx') + '?t=' + Date.now();
-        const response = await fetch(url);
-        console.log(`XLSX_FETCH url=${url} status=${response.status}`);
-        if(!response.ok) throw new Error("Fallo red");
-        const arrayBuffer = await response.arrayBuffer();
-        const workbook = XLSX.read(arrayBuffer, {type: 'array'});
-        const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-        const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "" });
+        let rows = [];
+        try {
+            const response = await fetch(url);
+            console.log(`XLSX_FETCH url=${url} status=${response.status}`);
+            if(!response.ok) throw new Error("Fallo red");
+            const arrayBuffer = await response.arrayBuffer();
+            const workbook = XLSX.read(arrayBuffer, {type: 'array'});
+            const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+            rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "" });
+        } catch (errExcel) {
+            console.warn("No se pudo leer el Excel de Horario:", errExcel);
+        }
+        // Semanas programadas en el módulo de asignación (base de datos): reemplazan a las del Excel
+        if (typeof window.combinarHorarioConModulo === 'function') {
+            try {
+                rows = await window.combinarHorarioConModulo(rows);
+            } catch (errModulo) {
+                console.warn("No se pudo combinar el horario del módulo de asignación:", errModulo);
+            }
+        }
         
         function formatExcelDate(serial) {
             if(!serial) return "";
@@ -2018,14 +2037,16 @@ async function loadSchedule() {
 function loadTeletrabajo() {
     fetch('Teletrabajo/Teletrabajo.xlsx?v=' + Date.now())
         .then(res => { console.log(`XLSX_TELEWORK_FETCH status=${res.status}`); return res; })
-        .then(res => {
-            if(!res.ok) throw new Error("No se encontró el archivo de Teletrabajo");
-            return res.arrayBuffer();
-        })
-        .then(data => {
-            const workbook = XLSX.read(data, {type: 'array'});
-            const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-            const rows = XLSX.utils.sheet_to_json(firstSheet, {header: 1, defval: ""});
+        .then(res => (res.ok ? res.arrayBuffer() : null))
+        .catch(() => null)
+        .then(async data => {
+            // Sin Excel de Teletrabajo se usan solo las semanas programadas en el módulo de asignación
+            let rows = [];
+            if (data) {
+                const workbook = XLSX.read(data, {type: 'array'});
+                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                rows = XLSX.utils.sheet_to_json(firstSheet, {header: 1, defval: ""});
+            }
             
             let allBlocks = [];
             
@@ -2061,7 +2082,14 @@ function loadTeletrabajo() {
                 }
             }
             
-            if(allBlocks.length === 0) return;
+            if (typeof window.combinarTeletrabajoConModulo === 'function') {
+                try {
+                    allBlocks = await window.combinarTeletrabajoConModulo(allBlocks, b => rangoSemanaDesdeTexto(b.label, 2026));
+                } catch (errModulo) {
+                    console.warn("No se pudo combinar el teletrabajo del módulo de asignación:", errModulo);
+                }
+            }
+            if(allBlocks.length === 0) throw new Error("No se encontró el archivo de Teletrabajo");
             
             const weekSelector = document.getElementById('teletrabajoWeekSelector');
             const tableHead = document.getElementById('teletrabajoTableHead');
@@ -2076,7 +2104,7 @@ function loadTeletrabajo() {
             const sortedTeleGestores = Array.from(allTeleGestores).sort((a,b) => a.localeCompare(b));
 
             // Rango de cada semana (el texto no trae año: se usa 2026) y semana actual
-            const rangosTele = allBlocks.map(b => rangoSemanaDesdeTexto(b.label, 2026));
+            const rangosTele = allBlocks.map(b => b.rango || rangoSemanaDesdeTexto(b.label, 2026));
             const hoyTele = new Date();
             hoyTele.setHours(0, 0, 0, 0);
             const indiceReferenciaTele = indiceSemanaSiguiente(rangosTele, hoyTele);
@@ -2868,6 +2896,11 @@ function toggleTree(element) {
 function renderQuickDocs(selectedTaskName) {
     const container = document.getElementById('quickDocsList');
     if (!container) return;
+    // Las URLs vienen de la base: si aún no se cargaron, se cargan y se vuelve a pintar
+    if (!documentosRecursos) {
+        cargarDocumentosRecursos().then(() => renderQuickDocs(selectedTaskName)).catch(() => {});
+        return;
+    }
 
     const archivos = [
         "Instructivo de revisión de apuestas casino.pdf",
@@ -3098,6 +3131,15 @@ async function initApp() {
         await loadExcelTasks();
     } catch(e) {
         console.error("Error al cargar las tareas en la inicialización:", e);
+    }
+
+    // Reasignaciones durante el turno vigente: si un supervisor cambia la asignación del gestor,
+    // se recargan sus tareas sin cerrar sesión (js/asignacion.js).
+    if (currentUser && currentUser.role === 'Gestor' && typeof window.vigilarAsignacionesGestor === 'function') {
+        const uidGestor = currentUser.uid || (firebase.auth().currentUser && firebase.auth().currentUser.uid);
+        window.vigilarAsignacionesGestor(uidGestor, () => {
+            loadExcelTasks().catch(err => console.error("Error al recargar las tareas reasignadas:", err));
+        });
     }
     
     loadTeletrabajo();
@@ -3442,7 +3484,11 @@ async function initApp() {
             else if (taskName.includes('seon')) matchedDoc = "Validación SEON.mp4";
             
             if (matchedDoc) {
-                window.open(getDocUrl(matchedDoc), "_blank");
+                if (documentosRecursos) {
+                    window.open(getDocUrl(matchedDoc), "_blank");
+                } else {
+                    cargarDocumentosRecursos().then(() => window.open(getDocUrl(matchedDoc), "_blank")).catch(() => alert("No se pudo cargar el documento."));
+                }
             } else {
                 alert("No se encontró un documento específico para esta tarea. Por favor, búscalo en la pestaña Documentación.");
             }
@@ -3491,6 +3537,7 @@ async function initApp() {
                 document.getElementById('view-teletrabajo').style.display = 'block';
             } else if (item.id === 'navDocs') {
                 document.getElementById('view-docs').style.display = 'block';
+                renderDocsGrids();
             } else if (item.id === 'navPermisos') {
                 document.getElementById('view-permisos').style.display = 'block';
             } else if (item.id === 'navTurnos') {
@@ -3524,6 +3571,10 @@ async function initApp() {
                 const viewAdminComunicados = document.getElementById('view-gestion-comunicados');
                 if (viewAdminComunicados) viewAdminComunicados.style.display = 'block';
                 renderAdminComunicados();
+            } else if (item.id === 'navAsignacion') {
+                const viewAsignacion = document.getElementById('view-asignacion');
+                if (viewAsignacion) viewAsignacion.style.display = 'block';
+                if (typeof window.renderAsignacionModule === 'function') window.renderAsignacionModule();
             } else if (item.id === 'navConfigGestores') {
                 const viewConfigGestores = document.getElementById('view-config-gestores');
                 if (viewConfigGestores) viewConfigGestores.style.display = 'block';
@@ -3532,66 +3583,10 @@ async function initApp() {
         });
     });
 
-    // Inyectar documentos reales de la carpeta "Procesos" en el Módulo de Docs
-    const docsGrid = document.querySelector('.docs-grid');
-    if(docsGrid) {
-        fetch('procesos_list.json?t=' + Date.now())
-        .then(res => res.json())
-        .then(archivos => {
-            archivos.forEach(file => {
-                const isVideo = file.toLowerCase().endsWith('.mp4');
-                const isWord = file.toLowerCase().endsWith('.docx') || file.toLowerCase().endsWith('.doc');
-                const isExcel = file.toLowerCase().endsWith('.xlsx') || file.toLowerCase().endsWith('.xls');
-                const isHtml = file.toLowerCase().endsWith('.html');
-                
-                let icon = 'bx-file-pdf';
-                let color = '#FF5A5A'; // PDF red
-                
-                if(isVideo) { icon = 'bx-video'; color = '#3B82F6'; }
-                else if(isWord) { icon = 'bx-file-blank'; color = '#2563EB'; } // Word blue
-                else if(isExcel) { icon = 'bx-table'; color = '#10B981'; } // Excel green
-                else if(isHtml) { icon = 'bx-globe'; color = '#F59E0B'; } // HTML orange
+    // Documentación y manuales: listas y enlaces desde la base de datos (solo usuarios aprobados)
+    renderDocsGrids();
 
-                docsGrid.innerHTML += `
-                    <a href="${escapeHTML(getDocUrl(file))}" target="_blank" rel="noopener noreferrer" class="glass-panel" style="padding: 20px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; transition: transform 0.2s;">
-                        <i class='bx ${icon}' style="font-size: 40px; color: ${color};"></i>
-                        <span style="font-size: 14px; color: var(--text-primary); font-weight: 500;">${escapeHTML(file.replace(/\.[^/.]+$/, ""))}</span>
-                    </a>
-                `;
-            });
-        })
-                .catch(err => console.error("Error cargando la lista de procesos:", err));
-    }
-
-    // --- Inyección del Módulo de Manuales ---
-    const manualesGrid = document.querySelector('.manuales-grid');
-    if(manualesGrid) {
-        const archivos = Object.keys(privateTeamsManuals);
-        archivos.forEach(file => {
-                const isVideo = file.toLowerCase().endsWith('.mp4');
-                const isWord = file.toLowerCase().endsWith('.docx') || file.toLowerCase().endsWith('.doc');
-                const isExcel = file.toLowerCase().endsWith('.xlsx') || file.toLowerCase().endsWith('.xls');
-                const isHtml = file.toLowerCase().endsWith('.html');
-                
-                let icon = 'bx-file-pdf';
-                let color = '#FF5A5A'; // PDF red
-                
-                if(isVideo) { icon = 'bx-video'; color = '#3B82F6'; }
-                else if(isWord) { icon = 'bx-file-blank'; color = '#2563EB'; } // Word blue
-                else if(isExcel) { icon = 'bx-table'; color = '#10B981'; } // Excel green
-                else if(isHtml) { icon = 'bx-globe'; color = '#F59E0B'; } // HTML orange
-
-                manualesGrid.innerHTML += `
-                    <a href="${escapeHTML(getManualUrl(file))}" target="_blank" rel="noopener noreferrer" class="glass-panel" style="padding: 20px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; transition: transform 0.2s;">
-                        <i class='bx ${icon}' style="font-size: 40px; color: ${color};"></i>
-                        <span style="font-size: 14px; color: var(--text-primary); font-weight: 500;">${escapeHTML(file.replace(/\.[^/.]+$/, ""))}</span>
-                    </a>
-                `;
-            });
-        
-    }
-
-// Poblar nombre en form de permisos y manejar envío por AJAX
+    // Poblar nombre en form de permisos y manejar envío por AJAX
     if(currentUser) {
         const pName = document.getElementById('permisoGestorName');
         if(pName) pName.value = currentUser.name;
@@ -5276,19 +5271,6 @@ function openProfileModal() {
     if (msg) msg.style.display = 'none';
 }
 
-function toggleProfilePassword(iconElement) {
-    const input = document.getElementById('newPasswordInput');
-    if (input.type === 'password') {
-        input.type = 'text';
-        iconElement.classList.remove('bx-show');
-        iconElement.classList.add('bx-hide');
-    } else {
-        input.type = 'password';
-        iconElement.classList.remove('bx-hide');
-        iconElement.classList.add('bx-show');
-    }
-}
-
 async function changePassword() {
     const newPass = document.getElementById('newPasswordInput').value;
     const msg = document.getElementById('passwordChangeMsg');
@@ -5440,6 +5422,8 @@ function setupSidebar() {
             }
         }
         if (navTurnos) { navTurnos.style.display = 'flex'; adminNavGroup.appendChild(navTurnos); }
+        const navAsignacion = document.getElementById('navAsignacion');
+        if (navAsignacion && adminNavGroup) { navAsignacion.style.display = 'flex'; adminNavGroup.appendChild(navAsignacion); }
         if (navAprobaciones) { navAprobaciones.style.display = 'flex'; adminNavGroup.appendChild(navAprobaciones); }
 
         if (navHorario) { sidebarNav.appendChild(navHorario); }
@@ -5696,7 +5680,7 @@ function renderActiveSessionsDashboard() {
         const tasks = session.tasks || {};
         
         let assignedTasks = [];
-        if (globalCronogramaData) {
+        if (globalCronogramaData || typeof window.tareasAsignadasHoyDesdeModulo === 'function') {
             assignedTasks = getAssignedTasksForGestor(fullName, session.shift || 'Mañana');
         }
 
@@ -5950,7 +5934,7 @@ window.openMonitoreoDetails = function(uid) {
         const tasks = session.tasks || {};
         
         let assignedTasks = [];
-        if (typeof globalCronogramaData !== 'undefined' && globalCronogramaData) {
+        if ((typeof globalCronogramaData !== 'undefined' && globalCronogramaData) || typeof window.tareasAsignadasHoyDesdeModulo === 'function') {
             assignedTasks = getAssignedTasksForGestor(fullName, session.shift || 'Mañana');
         }
 
@@ -6105,67 +6089,6 @@ async function loadRetirosData() {
         console.warn("No hay data de retiros automatizada o hubo un error:", err);
         window.retirosGlobalData = null;
     }
-}
-
-function loadGestoresForKPIs() {
-    const selectEl = document.getElementById('kpiGestorSelect');
-    if (!selectEl) return;
-    
-    if (selectEl.options.length > 2) {
-        // If already loaded, just return. We don't want to overwrite and re-trigger calculation
-        return;
-    }
-    
-    selectEl.innerHTML = '<option value="todos" selected>Todos los gestores</option><option value="">Selecciona un gestor...</option>';
-    
-    database.ref('users').once('value').then(snapshot => {
-        if (snapshot.exists()) {
-            const data = snapshot.val();
-            window.kpiUsersData = {};
-            
-            const targetGestores = [
-                "oriana borja",
-                "marilyn",
-                "sebastian hincapie",
-                "sebastian arango",
-                "sebastiana",
-                "juan jose diaz",
-                "yefferson",
-                "alexander villada",
-                "daniel",
-                "josue alvarez",
-                "luis"
-            ];
-            
-            const gestores = Object.keys(data)
-                .map(k => {
-                    const u = data[k];
-                    if (u && u.email && u.name) {
-                        window.kpiUsersData[u.email.toLowerCase()] = u.name.trim();
-                    }
-                    return u;
-                })
-                .filter(u => {
-                    if (!u || u.role !== 'Gestor' || u.approved !== true) return false;
-                    const nameLower = u.name.toLowerCase();
-                    return targetGestores.some(t => nameLower.includes(t));
-                })
-                .map(u => u.name.trim())
-                .sort((a, b) => a.localeCompare(b));
-            
-            const uniqueGestores = [...new Set(gestores)];
-            
-            uniqueGestores.forEach(name => {
-                const opt = document.createElement('option');
-                opt.value = name;
-                opt.textContent = name;
-                selectEl.appendChild(opt);
-            });
-            
-            // Auto-trigger KPI calculation once loaded to map the global view
-            calcularIndicadores();
-        }
-    }).catch(err => console.error("Error populating KPI gestores dropdown:", err));
 }
 
 let historialRetirosPromise = null;
