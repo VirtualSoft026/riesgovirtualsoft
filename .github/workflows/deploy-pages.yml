@@ -71,6 +71,9 @@ jobs:
             "Cronograma de Tareas/Cronograma Julio.xlsx"
             "Cronograma de Tareas/Cronograma Agosto.xlsx"
             "Cronograma de Tareas/Cronograma Septiembre.xlsx"
+            "Cronograma de Tareas/Cronograma Octubre.xlsx"
+            "Cronograma de Tareas/Cronograma Noviembre.xlsx"
+            "Cronograma de Tareas/Cronograma Diciembre.xlsx"
             "Horario/Horario 2026.xlsx"
             "Teletrabajo/Teletrabajo.xlsx"
           )
@@ -82,6 +85,22 @@ jobs:
             fi
             mkdir -p "_site/$(dirname "$file")"
             cp "$file" "_site/$file"
+          done
+
+          # Cronogramas de meses futuros: opcionales. Se publican solo si el archivo existe.
+          OPTIONAL_CRONOGRAMAS=(
+            "Cronograma de Tareas/Cronograma Enero.xlsx"
+            "Cronograma de Tareas/Cronograma Febrero.xlsx"
+            "Cronograma de Tareas/Cronograma Marzo.xlsx"
+            "Cronograma de Tareas/Cronograma Abril.xlsx"
+          )
+          for file in "${OPTIONAL_CRONOGRAMAS[@]}"; do
+            if [ -f "$file" ]; then
+              mkdir -p "_site/$(dirname "$file")"
+              cp "$file" "_site/$file"
+            else
+              echo "Cronograma opcional aún no publicado: $file"
+            fi
           done
 
           python3 - <<'PY'
@@ -109,6 +128,13 @@ jobs:
               "Cronograma de Tareas/Cronograma Julio.xlsx",
               "Cronograma de Tareas/Cronograma Agosto.xlsx",
               "Cronograma de Tareas/Cronograma Septiembre.xlsx",
+              "Cronograma de Tareas/Cronograma Octubre.xlsx",
+              "Cronograma de Tareas/Cronograma Noviembre.xlsx",
+              "Cronograma de Tareas/Cronograma Diciembre.xlsx",
+              "Cronograma de Tareas/Cronograma Enero.xlsx",
+              "Cronograma de Tareas/Cronograma Febrero.xlsx",
+              "Cronograma de Tareas/Cronograma Marzo.xlsx",
+              "Cronograma de Tareas/Cronograma Abril.xlsx",
               "Horario/Horario 2026.xlsx",
               "Teletrabajo/Teletrabajo.xlsx",
           }
@@ -176,6 +202,9 @@ jobs:
               "_site/Cronograma de Tareas/Cronograma Julio.xlsx" \
               "_site/Cronograma de Tareas/Cronograma Agosto.xlsx" \
               "_site/Cronograma de Tareas/Cronograma Septiembre.xlsx" \
+              "_site/Cronograma de Tareas/Cronograma Octubre.xlsx" \
+              "_site/Cronograma de Tareas/Cronograma Noviembre.xlsx" \
+              "_site/Cronograma de Tareas/Cronograma Diciembre.xlsx" \
               "_site/Horario/Horario 2026.xlsx" \
               "_site/Teletrabajo/Teletrabajo.xlsx"
           } | tee -a "$GITHUB_STEP_SUMMARY"
