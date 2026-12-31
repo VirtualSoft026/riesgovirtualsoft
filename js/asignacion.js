@@ -84,6 +84,7 @@
         cambiosSinGuardar: false,
         pestana: 'programar',
         filtro: '',
+        filtroSet: '',           // setId para ver y asignar un solo set (turno); '' = todos
         editandoTarea: null,
         excelRevisado: false,
         conteoHistorial: null,   // { limite, n } gestores con historial anterior al límite
@@ -377,6 +378,8 @@
 
     // Horario y Teletrabajo piden lo mismo al iniciar: se comparte una lectura durante CACHE_SEMANAS_MS.
     let cacheSemanas = null;
+    let temporizadorFechas = null;
+    let secuenciaRango = 0;
     function semanasProgramadas() {
         const ahora = Date.now();
         if (cacheSemanas && ahora - cacheSemanas.t < CACHE_SEMANAS_MS) return cacheSemanas.promesa;
@@ -671,7 +674,9 @@
         return !!horarioCelda(taskId, dia);
     }
 
+    // Devuelve false si mientras cargaba se pidió otro rango (la carga más reciente es la que vale).
     async function cargarRango(desde, hasta) {
+        const turno = ++secuenciaRango;
         const fechas = fechasDelRango(desde, hasta);
         const original = {};
         const teleOriginal = {};
@@ -715,10 +720,12 @@
             else if (valores.has(true)) teleCeldas[uid] = true;
         });
 
+        if (turno !== secuenciaRango) return false;
         Object.assign(estado, {
             desde, hasta, fechas, original, celdas, teleOriginal, teleCeldas,
             horas, horasTocadas: new Set(), tocadas: new Set(), teleTocadas: new Set(), rangoPendiente: false, cambiosSinGuardar: false,
         });
+        return true;
     }
 
     // Lo que debe quedar guardado en una fecha: { 'uid|taskId': horario }. Los turnos finalizados no cambian.
@@ -957,13 +964,16 @@
     }
 
     // Una fila por tarea en cada set donde existe, ordenadas por tarea y luego por set.
-    function filasTabla() {
-        const filtro = normalizar(estado.filtro);
+    // Con todas=true no aplica los filtros de la vista (para descargar el cronograma completo).
+    function filasTabla(todas) {
+        const filtro = todas ? '' : normalizar(estado.filtro);
+        const filtroSet = todas ? '' : estado.filtroSet;
         return Object.keys(estado.catalogo)
             .filter((id) => {
                 const t = estado.catalogo[id];
                 const s = setDeTarea(t);
                 if (!t || t.activa === false || !s) return false;
+                if (filtroSet && t.setId !== filtroSet) return false;
                 return !filtro || normalizar(t.tarea).includes(filtro) || normalizar(s.nombre).includes(filtro);
             })
             .sort((a, b) => {
@@ -999,7 +1009,7 @@
     // Cronograma de las fechas cargadas con el mismo formato de la tabla (lo guardado en la base).
     function filasCronograma() {
         const nombre = (uid) => estado.nombres[uid] || uid;
-        return filasTabla().map((id) => {
+        return filasTabla(true).map((id) => {
             const t = estado.catalogo[id];
             const s = setDeTarea(t);
             const fila = { Tarea: t.tarea, Set: s.nombre, Horario: etiquetaSet(s).replace(`${s.nombre} · `, '') };
@@ -1075,7 +1085,7 @@
 
         const limite = fechaLimiteHistorial();
         const hoy = fechaLocal(new Date());
-        const sinTareas = filas.length === 0 && !estado.filtro;
+        const sinTareas = filas.length === 0 && !estado.filtro && !estado.filtroSet;
         cont.innerHTML = `
             <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px;">
                 <label style="color: var(--text-secondary); font-size: 13px;">Desde
@@ -1102,14 +1112,19 @@
                 </details>
                 <button class="btn btn-primary" id="asigGuardar"${estado.rangoPendiente ? ' disabled' : ''}><i class='bx bx-save'></i> Guardar</button>
             </div>
-            <p id="asigRango" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">${esc(estado.rangoPendiente ? 'Cambiaste las fechas: pulsa Cargar antes de asignar.' : textoRango())} <span id="asigPendiente" style="color: var(--warning, #F59E0B);">${estado.cambiosSinGuardar ? 'Cambios sin guardar.' : ''}</span></p>
+            <p id="asigRango" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">${esc(estado.rangoPendiente ? 'Cargando las fechas elegidas...' : textoRango())} <span id="asigPendiente" style="color: var(--warning, #F59E0B);">${estado.cambiosSinGuardar ? 'Cambios sin guardar.' : ''}</span></p>
             <div id="asigResumen" style="margin-bottom: 8px;">${resumenHTML()}</div>
             <div style="margin-bottom: 12px; font-size: 12px; color: var(--text-secondary);">Teletrabajo en los días del rango: ${tele || 'no hay gestores aprobados.'}</div>
             ${sinTareas
                 ? '<p style="color: var(--text-secondary);">No hay tareas. Se cargan del Excel Tareas de Riesgo al abrir el módulo, o se crean en la pestaña Sets y tareas.</p>'
                 : `<div style="overflow-x: auto;"><table style="width: 100%; border-collapse: collapse; font-size: 13px;">
                     <thead><tr style="border-bottom: 1px solid var(--glass-border);">
-                        <th style="text-align: left; padding: 8px; color: var(--text-secondary);">Tarea y set</th>
+                        <th style="text-align: left; padding: 8px; color: var(--text-secondary); vertical-align: top;">Tarea y set<br>
+                            <select id="asigFiltroSet" class="modern-input" style="margin-top: 4px; font-size: 12px; font-weight: normal; min-width: 170px;" title="Ver y asignar un solo set (turno)">
+                                <option value="">Todos los sets</option>
+                                ${setsOrdenados().map((id) => `<option value="${esc(id)}"${id === estado.filtroSet ? ' selected' : ''}>${esc(etiquetaSet(estado.sets[id]))}</option>`).join('')}
+                            </select>
+                        </th>
                         ${DIAS_TABLA.map((dia) => `<th style="text-align: left; padding: 8px; color: var(--text-secondary);">${NOMBRES_DIA_LARGO[dia]}<br><small style="font-weight: normal;">${esc(fechasCortas(fechasDelDia(dia)))}</small></th>`).join('')}
                     </tr></thead>
                     <tbody>${cuerpo || `<tr><td colspan="8" style="padding: 12px; color: var(--text-secondary);">No hay tareas que coincidan con el filtro.</td></tr>`}</tbody>
@@ -1170,25 +1185,50 @@
             const b = document.getElementById('asigGuardar');
             if (b) b.disabled = true;
             const t = document.getElementById('asigRango');
-            if (t) t.textContent = 'Cambiaste las fechas: pulsa Cargar antes de asignar.';
+            if (t) t.textContent = 'Cargando las fechas elegidas...';
         };
-        ['asigDesde', 'asigHasta'].forEach((id) => document.getElementById(id).addEventListener('change', marcarRangoPendiente));
 
-        document.getElementById('asigCargar').addEventListener('click', async () => {
+        // Al elegir Desde o Hasta, la tabla y los encabezados se actualizan solos (sin pulsar Cargar).
+        const cargarFechasElegidas = async (automatico) => {
+            clearTimeout(temporizadorFechas);
             const desde = document.getElementById('asigDesde').value;
             const hasta = document.getElementById('asigHasta').value;
-            if (!RE_FECHA.test(desde) || !RE_FECHA.test(hasta)) { aviso('Elige la fecha inicial y la final.', 'error'); return; }
-            if (hasta < desde) { aviso('La fecha final debe ser igual o posterior a la inicial.', 'error'); return; }
-            if (diasEntre(desde, hasta) > MAX_DIAS_RANGO) { aviso(`El rango puede tener hasta ${MAX_DIAS_RANGO} días.`, 'error'); return; }
-            if (estado.cambiosSinGuardar && !confirm('Hay cambios sin guardar. ¿Cargar las nuevas fechas sin guardar?')) return;
+            const error = !RE_FECHA.test(desde) || !RE_FECHA.test(hasta) ? 'Elige la fecha inicial y la final.'
+                : hasta < desde ? 'La fecha final debe ser igual o posterior a la inicial.'
+                : diasEntre(desde, hasta) > MAX_DIAS_RANGO ? `El rango puede tener hasta ${MAX_DIAS_RANGO} días.` : '';
+            if (error) {
+                aviso(error, 'error');
+                const t = document.getElementById('asigRango');
+                if (t) t.textContent = 'Corrige las fechas para ver la tabla de ese rango.';
+                return;
+            }
+            if (automatico && !estado.rangoPendiente && desde === estado.desde && hasta === estado.hasta) return;
+            if (estado.cambiosSinGuardar && !confirm('Hay cambios sin guardar. ¿Cargar las nuevas fechas sin guardar?')) {
+                estado.rangoPendiente = false;
+                pintarProgramar();   // vuelve a mostrar las fechas que siguen cargadas
+                return;
+            }
             try {
-                await cargarRango(desde, hasta);
-                pintarProgramar();
-                aviso('');
+                if (await cargarRango(desde, hasta)) {
+                    pintarProgramar();
+                    aviso('');
+                }
             } catch (e) {
                 console.error(e);
                 aviso('No se pudieron cargar las fechas seleccionadas.', 'error');
             }
+        };
+        ['asigDesde', 'asigHasta'].forEach((id) => document.getElementById(id).addEventListener('change', () => {
+            marcarRangoPendiente();
+            clearTimeout(temporizadorFechas);
+            temporizadorFechas = setTimeout(() => cargarFechasElegidas(true), 400);
+        }));
+        document.getElementById('asigCargar').addEventListener('click', () => cargarFechasElegidas(false));
+
+        const selFiltroSet = document.getElementById('asigFiltroSet');
+        if (selFiltroSet) selFiltroSet.addEventListener('change', () => {
+            estado.filtroSet = estado.sets[selFiltroSet.value] ? selFiltroSet.value : '';
+            pintarProgramar();
         });
 
         const inputFiltro = document.getElementById('asigFiltro');
@@ -1544,6 +1584,6 @@
     if (window.__ASIGNACION_PRUEBAS__ === true) window.__asignacionInterno = {
         estado, VARIA, fechaLocal, fechasDelRango, entradaCatalogo, turnoFinalizado, normalizar, codigoSet,
         etiquetaHorario, etiquetaSet, tipoDeFecha, cruzaMedianoche, finDeTurno, filasHistorial, limpiarHistorialAnterior,
-        fechaLimiteHistorial, cambiarHorariosSet, lunesDe, horarioDesdeExcel, planImportacion, importarTareasExcel,
+        fechaLimiteHistorial, cambiarHorariosSet, lunesDe, horarioDesdeExcel, planImportacion, importarTareasExcel, cargarRango,
     };
 })();
