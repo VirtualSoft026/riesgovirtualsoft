@@ -1231,6 +1231,7 @@
         if (n) partes.push(`${n} ${n === 1 ? 'tarea no estaba' : 'tareas no estaban'} en el catálogo y se crearán al guardar: ${Object.keys(plan.nuevas).map((id) => esc(plan.nuevas[id].tarea)).join(', ')}.`);
         const g = Object.keys(plan.avisos.gestores);
         if (g.length) partes.push(`Sin asignar porque el nombre ${g.map((x) => `«${esc(x)}» ${esc(plan.avisos.gestores[x])}`).join('; ')}.`);
+        if (plan.avisos.horario && plan.avisos.horario.length) partes.push(`<b>No coincide con el Horario</b> (quedan con la hora del set; revísalo antes de Guardar): ${esc(plan.avisos.horario.length > 40 ? `${plan.avisos.horario.slice(0, 40).join('; ')}; y ${plan.avisos.horario.length - 40} más` : plan.avisos.horario.join('; '))}.`);
         if (plan.avisos.horaGestor && plan.avisos.horaGestor.size) partes.push(`Con el turno del gestor en el Horario, distinto al del set: ${[...plan.avisos.horaGestor].map(esc).join('; ')}.`);
         if (plan.avisos.porPalabra.size) partes.push(`Ubicados por la palabra del bloque: ${[...plan.avisos.porPalabra].map(esc).join('; ')}.`);
         if (plan.avisos.bloques.size) partes.push(`Bloques sin set equivalente (no se importaron): ${[...plan.avisos.bloques].map(esc).join(', ')}.`);
@@ -1361,7 +1362,7 @@
     }
 
     // Turno con que queda cada tarea importada: el que el gestor tiene ese día en el Horario. Si el gestor tiene
-    // varios turnos ese día, el del set; si no está, descansa o el Horario no tiene esa fecha, es un error.
+    // varios turnos ese día, el del set; si no está, descansa o el Horario no tiene esa fecha, queda la del set y se avisa.
     function horasDesdeHorario(plan, turnos) {
         const problemas = new Set();
         const conHoraDelGestor = new Set();
@@ -1377,6 +1378,7 @@
                 const hSet = horarioDeSet(s, tipo) || TIPOS.map((x) => horarioDeSet(s, x)).find(Boolean);
                 const nombre = estado.nombres[uid] || uid;
                 const cuando = `${nombre} el ${textoCorto(fecha)}`;
+                // Lo que no coincide no bloquea: la tarea queda con la hora del set y se avisa en el resumen
                 if (!turnos[fecha]) { problemas.add(`el Horario no tiene el ${textoCorto(fecha)}`); return; }
                 const turno = turnoDelGestor(turnos, fecha, nombre, uid);
                 if (!turno) { problemas.add(`${cuando}: no aparece en el Horario`); return; }
@@ -1388,12 +1390,13 @@
             });
         });
         plan.avisos.horaGestor = conHoraDelGestor;
-        return [...problemas];
+        plan.avisos.horario = [...problemas];
+        return plan.avisos.horario;
     }
 
     // Importa el cronograma para el rango seleccionado en Desde y Hasta (normalmente una semana).
-    // Debe coincidir con el Horario: cada tarea queda con el turno del gestor ese día, y si un gestor tiene
-    // tareas un día que descansa o no aparece en el Horario, no se importa nada y se muestra el error.
+    // Se compara con el Horario solo para avisar: si el gestor tiene turno ese día, la tarea toma su hora; si el
+    // Horario no tiene la fecha, el gestor no aparece o descansa, la tarea queda con la hora del set y sale en el resumen.
     async function importarCronograma(hojas) {
         if (estado.rangoPendiente || !estado.desde || !estado.hasta) throw new Error('Espera a que carguen las fechas seleccionadas y vuelve a importar.');
         const hoy = fechaLocal(new Date());
@@ -1401,8 +1404,7 @@
         const plan = planCronograma(hojas, await leerExcelTareas().catch(() => []), hoy, desde, hasta);
         if (!Object.keys(plan.porFecha).length) throw new Error('El cronograma no tiene asignaciones para las fechas del rango seleccionado que aún no pasaron.');
         const turnos = await leerTurnos(desde, hasta);
-        const problemasHorario = horasDesdeHorario(plan, turnos);
-        if (problemasHorario.length) throw new Error(`El cronograma no coincide con el Horario: ${listaCorta(problemasHorario)}.`);
+        horasDesdeHorario(plan, turnos);
         if (estado.cambiosSinGuardar && !confirm('Hay cambios sin guardar. ¿Importar el cronograma y descartarlos?')) return null;
         if (!(await cargarRango(desde, hasta))) return null;
         Object.assign(estado.catalogo, plan.nuevas);
